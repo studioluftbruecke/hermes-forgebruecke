@@ -6,7 +6,7 @@ account on its own feature branches, and the merge into `main` stays yours.
 
 ![The Forgejo desk in Hermes Desktop](docs/screenshot-1.png)
 
-Version 0.0.26. MIT. A Studio Luftbrücke Hermes plugin.
+Version 0.0.27. MIT. A Studio Luftbrücke Hermes plugin.
 
 ## What it does
 
