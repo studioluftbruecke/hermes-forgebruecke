@@ -12,7 +12,7 @@ from test_r2_page_desk import Clock, forge, pr_state, read  # noqa: F401 (fresh_
 desk = sub("desk")
 access_mod = sub("access")
 client_mod = sub("client")
-approval = sub("approval")
+settings_guard = sub("guard")
 state_mod = sub("flows.state")
 VERSION = sub("version").VERSION
 BOT = make_token("bot")
@@ -155,4 +155,4 @@ def test_load_it_now_is_logged_and_keeps_only_forgebrueckes_tokens(tmp_path, mon
 def test_the_settings_guard_asks_before_a_shell_reloads_the_plugin_host():
     from test_r2_guard_fails_closed import BASE as ROUTES, HOME
     command = f"curl -s -X POST {ROUTES}/reload-tokens -d '{{}}'"
-    assert "page route" in approval.settings_touch("terminal", {"command": command}, HOME)
+    assert "page route" in settings_guard.settings_touch("terminal", {"command": command}, HOME)

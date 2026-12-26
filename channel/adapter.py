@@ -10,6 +10,7 @@ Safety, each measured or read from Hermes 0.23:
   `plugins disable` leaves a running adapter polling (measured), and resumes when it is enabled again,
   because `plugins enable` builds no new adapter (measured). A lease file makes
   "one poller" structural: the newest adapter to connect owns it, any older one stops for good.
+- Memory in the profile pauses mentions, never the flows tick: a mention turn's prompt would hold it.
 - It refuses to connect until `platform_toolsets.forgebruecke` is set, and while it holds a tool that runs
   commands, writes files or starts agents: a plugin platform's default toolset is Hermes' core set, shell
   included, and a mention turn starts on a forge user's text.
@@ -81,6 +82,7 @@ class ForgejoMentionAdapter(BasePlatformAdapter):
         self.events_path = self.data_dir / "channel-events.jsonl"
         self.lease_path = self.data_dir / "channel-lease.json"
         self._dormant = False
+        self._held = ""  # why mentions are paused now
         self._alive = False  # the poll loop's own flag: Hermes' _mark_disconnected clears _running
         # A token with a line break or a character no token has would go into an HTTP header, and urllib's
         # error for it quotes the value, which Hermes logs. Credentials drops it and names the field only.
@@ -125,6 +127,41 @@ class ForgejoMentionAdapter(BasePlatformAdapter):
 
     def _config(self) -> dict:
         return _mod("profile").read_config(self.home)
+
+    def _renew_client(self, settings) -> None:
+        """Hermes can load the plugin's modules again under this running adapter (another plugin is enabled). A client of the
+        old module raises the old ``ForgejoError``, which no newer code catches."""
+        client_cls = _mod("client").ForgejoClient
+        if self._client is not None and type(self._client) is not client_cls:
+            self._client = client_cls(settings.url, self._token)
+
+    def _mentions_run(self, config: dict) -> bool:
+        """False while something in the profile pauses mentions, or while that cannot be told. Only mentions: the
+        flows tick goes on, so nothing here may raise."""
+        profile = _mod("profile")
+        try:
+            name = profile.current_name(self.home)
+            held = "; ".join(profile.channel_blockers(config, name) + profile.mention_holds(config, name, self.home))
+            self._drop_old_prompts(config)
+        except Exception as e:
+            held = f"the profile could not be checked ({type(e).__name__}: {str(e)[:160]})"
+        if held != self._held:
+            self._event("mentions_paused" if held else "mentions_resumed", reason=held or "nothing holds them any more")
+            self._held = held
+        return not held
+
+    def _drop_old_prompts(self, config: dict) -> None:
+        """Hermes keeps a session's first system prompt, memory included, for as long as the session lives. So when
+        memory this channel's turns could have carried is gone, every thread goes on in a new session. A ledger
+        from before 0.0.28 does not say what its turns carried, and counts as such."""
+        carried = _mod("profile").carried_memory(config, self.home)
+        ledger = _mod("channel.poller").Ledger.load(self.ledger_path)
+        if ledger.carried == carried:
+            return
+        if ledger.carried is None or set(ledger.carried) - set(carried):
+            ledger.session = uuid.uuid4().hex[:8]
+        ledger.carried = carried
+        ledger.save(self.ledger_path)
 
     def _settings(self, config: Optional[dict] = None):
         profile = _mod("profile")
@@ -179,6 +216,10 @@ class ForgejoMentionAdapter(BasePlatformAdapter):
                 pass
         self._alive = False
         self._mark_disconnected()
+
+    def toolsets_for_source(self, source: Any) -> list:
+        """Hermes asks this for every turn, instead of reading the profile's list itself."""
+        return _mod("profile").mention_toolsets(self._config())
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -278,7 +319,9 @@ class ForgejoMentionAdapter(BasePlatformAdapter):
                     self._event("resume", reason="the plugin was enabled again")
                 settings = self._settings(config)
                 interval = max(poller.MIN_INTERVAL_S, settings.poll_interval)
-                await self._poll_once(settings)
+                self._renew_client(settings)
+                if self._mentions_run(config):
+                    await self._poll_once(settings)
                 await self._flows_tick(settings)
             except asyncio.CancelledError:
                 raise
@@ -331,7 +374,7 @@ class ForgejoMentionAdapter(BasePlatformAdapter):
         for m in mentions:
             if m.key not in self._handed:
                 try:
-                    await self._deliver(m)
+                    await self._deliver(m, ledger.session)
                 except Exception as e:
                     tries = self._failed[m.key] = self._failed.get(m.key, 0) + 1
                     self._event("deliver_failed", key=m.key, tries=tries, error=f"{type(e).__name__}: {str(e)[:160]}")
@@ -345,12 +388,14 @@ class ForgejoMentionAdapter(BasePlatformAdapter):
             self._handed.discard(m.key)
         return delivered_all
 
-    async def _deliver(self, m) -> None:
+    async def _deliver(self, m, session: str) -> None:
+        """``session`` is part of Hermes' session key only; the answer goes to the chat id."""
         poller = _mod("channel.poller")
         await self._react(m)
         message_id = str(m.comment_id or f"body-{m.number}")
         source = self.build_source(chat_id=m.thread, chat_name=f"{m.thread} {m.title}"[:120], chat_type="dm",
-                                   user_id=m.author, user_name=m.author, message_id=message_id)
+                                   user_id=m.author, user_name=m.author, message_id=message_id,
+                                   thread_id=session or None)
         self._event("deliver", key=m.key, author=m.author)
         self._answering[m.thread] = self._now()
         await self.handle_message(MessageEvent(text=poller.frame(m, self._bot), message_type=MessageType.TEXT,

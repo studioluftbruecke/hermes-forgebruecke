@@ -6,42 +6,40 @@ account on its own feature branches, and the merge into `main` stays yours.
 
 ![The Forgejo desk in Hermes Desktop](docs/screenshot-1.png)
 
-Version 0.0.27. MIT. A Studio Luftbrücke Hermes plugin.
+Version 0.0.28. MIT. A Studio Luftbrücke Hermes plugin.
 
 ## What it does
 
-- **Desk.** The pull requests that wait for you, each with its state in one sentence, in Desktop
-  or `hermes forgebruecke desk`.
-- **Parking.** Park a waiting pull request with a note only you see. It leaves the count and comes
-  back on someone's comment, new commits, or when marked ready.
-- **Chat and writes.** Ask about issues, pull requests, checks and repos. Writes follow Hermes'
-  approval setting.
+- **Desk.** The pull requests that wait for you, in Desktop or `hermes forgebruecke desk`.
+- **Parking.** Park a waiting pull request with a note only you see. It comes back on someone's
+  comment, new commits, or when marked ready.
+- **Chat and writes.** Ask about issues, pull requests, checks and repos, and let Hermes write.
 - **Receipts.** "Pushed", "opened" or "merged" in a reply is checked against Forgejo and marked ✓ or ❌.
 - **Flows and mentions.** Per repo: agent review, checks, optional staging, then you. Hermes
-  answers mentions of its account in the thread.
-- **Repos and lessons.** Access, presets, audit, import, mirrors, templates, and short Git lessons.
+  answers when mentioned.
+- **Repos and lessons.** Access, presets, audit, import, mirrors, templates, Git lessons.
 
 ## Install and update
 
-Needs Hermes 0.23.0 or newer. Run the first line where Hermes runs; with Hermes on a server, the
-second on the Desktop computer too.
+Needs Hermes 0.23.0 or newer. Run the first line where Hermes runs, the second on a Desktop computer
+apart from it.
 
 ```bash
 hermes plugins install https://github.com/studioluftbruecke/hermes-forgebruecke --enable
 hermes plugins install https://github.com/studioluftbruecke/hermes-forgebruecke
 ```
 
-Then start a new chat. Update with `hermes plugins update forgebruecke` in the same places.
+Then start a new chat. To update, run `hermes plugins update forgebruecke` there, then switch the plugin off and on.
 
-- The sidebar switch and position on the Forgebrücke settings page are kept per Desktop, so a second computer starts with the defaults.
+- Each Desktop keeps its own sidebar switch and position.
 
 ## Hermes on a server
 
-Desktop draws the desk and settings from its own computer, so both places need the same version:
+Both places need the same version:
 
 - On the server, add `-p <profile>` to the install and update commands.
 - Then Capabilities → Plugins → Rescan; switch a new Desktop half on.
-- Tokens and settings go into the server profile only; the Desktop computer's copy needs none.
+- Tokens and settings go into the server profile only.
 - After a server update, switch **Agent in <profile>** off and on there, then start a new chat.
 - The mention channel needs `hermes gateway restart` on the server; off and on is not enough.
 - Compare `hermes plugins list` on both computers.
@@ -67,7 +65,11 @@ Optional:
   `write:repository`, `read:user` and `write:issue`. It is also exposed to Hermes, ultimately giving
   Hermes full access to your account.
 - **Git as Hermes' account.** `hermes forgebruecke git-credential` prints the three `git config` lines.
-- **Mentions.** Run these two commands. The doctor names what is still missing.
+- **Mentions.** Use a profile without memory: Hermes puts its memory into every turn, and everyone in
+  the repo can read the answer. While `MEMORY.md` or `USER.md` has content, mentions pause unless you
+  switch on "Let mention answers use my memory"; flows go on. `SOUL.md` and the working folder's
+  `AGENTS.md` are in every mention prompt too, so keep private things out of them. Run these commands,
+  then restart the gateway.
 
   ```bash
   hermes -p <profile> config set platform_toolsets.forgebruecke '[forgebruecke]'
@@ -85,19 +87,21 @@ Optional:
   wrote and review requests to you.
 - **A new commit or a changed flow is checked again.** A push or a higher flow `version` reruns
   every gate; a failed or edited gate reruns from there.
+- **A check gate can name its poster.** `creators: [ci-bot]` counts only that account's checks.
 - **One flow per repo.** A rule that lists several flows runs only the first one.
 
 ## If something is wrong
 
 - **Start with the doctor.** `hermes forgebruecke doctor` names the next step, and why a feature is
   not available.
-- **A write changed nothing.** A new setup only previews. Switch on "Let Hermes write".
+- **A write changed nothing.** Switch on "Let Hermes write".
+- **The page ignores an update.** Restart Hermes once.
 - **A write was refused.** The refusal names the missing access and links the repo's Collaborators page.
-- **The desk lists no reviews.** Check that "You" is set (setup step 3).
+- **The desk lists no reviews.** Check that "You" is set.
 
 ## Settings
 
-"You" and the four switches are on the Forgebrücke page. Everything else is in Hermes' settings.
+"You" and the five switches are on the Forgebrücke page. Everything else is in Hermes' settings.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -112,6 +116,7 @@ Optional:
 | `writes` | empty | One rule per repo: `repo_glob`, `flows`, `mentions`, `targets` |
 | `flows_path` | `.forgebruecke/flows.yml` | Where a repo keeps its flow |
 | `default_review_profile` | this profile | Profile that runs a flow's review; it needs Forgebrücke enabled |
+| `mention_memory` | off | Let mention answers use this profile's memory |
 | `mention_authors` | everyone with write access | Narrows whose mentions get an answer |
 | `poll_interval` | 30 | Seconds between polls of Forgejo (30 to 3600) |
 
@@ -130,7 +135,7 @@ Optional:
   - Pull requests with labels and review requests
   - Checks on a commit
   - Flow and pack files, as a branch plus a pull request
-  - Labels and protection presets
+  - Labels, protection presets
   - Imports into Hermes' account
   - Push mirrors. Forgejo stores Hermes' token in the mirror's settings
   - Repos from templates
@@ -139,38 +144,37 @@ Optional:
   `promote` gate opens a pull request and merges it into the branch the flow names. None of them
   with `dry_run` on.
 - **Unattended agent turns.** A mention by someone with write access starts a turn without you. The
-  turn gets only the tools `platform_toolsets.forgebruecke` names, reads only its thread's repo and
-  cannot write through tools. Its answer is posted as Hermes' account. Issue and comment text is
-  untrusted input. A tool list with the shell, file writes, code, memory, past-session search or an MCP
-  toolset keeps the channel off. The channel posts only answers, into the thread of a mention from the last hour on
-  a repo whose rule allows mentions. A cron delivery or `send_message` aimed at it is refused.
+  turn can run only the tools `platform_toolsets.forgebruecke` names, reads only its thread's repo and
+  cannot write through tools. An MCP server runs only when the list holds its own name. Other
+  plugins' tools are refused. Its answer is posted as Hermes' account. Issue and comment text is
+  untrusted input; `@file:` and the like in it stay plain text. A list with the shell, file writes,
+  code, memory, past-session search or an `mcp-…` toolset keeps the channel off; `all` pauses mentions.
+  It posts only answers, into threads with a mention in the last hour.
 - **Background ticks.** While a flow or review requests are on, a loop in the Hermes gateway ticks
   every `poll_interval` seconds. A tick reads open pull requests, starts review workers and sends
-  what a flow names. The mention channel ticks too. If neither runs, the settings page says so; then
-  run `hermes -p <profile> forgebruecke tick` from cron, for example every five minutes.
+  what a flow names. The mention channel ticks too, also while mentions pause. If neither runs, run
+  `hermes -p <profile> forgebruecke tick` from cron, for example every five minutes.
 - **Review workers.** A flow's review gate starts `hermes -p <profile> chat --query-file <prompt>
-  -t no_mcp --ignore-rules -Q`, at most two at once. That profile must have Forgebrücke enabled;
-  otherwise the gate ends in an error that names the command to enable it. The turn runs in that
-  profile's gateway with its model. It gets no memory, `SOUL.md`, built-in toolsets or MCP servers.
+  -t no_mcp --ignore-rules -Q`, at most two at once. That profile must have Forgebrücke enabled. The
+  turn runs in that gateway with its model. It gets no memory, `SOUL.md`, built-in toolsets or MCP servers.
   Hermes still offers it the tool-search bridge and the profile's plugin tools, and Forgebrücke
-  refuses every call. The prompt holds the pull request's text and diff, which its author controls.
-  The worker writes nothing; its answer is the verdict. Its summary and findings are posted on the
-  pull request as plain text, cut to a fixed length. Links, issue and commit references, HTML and
-  mentions in them are made inert.
+  refuses every call. The prompt holds the pull request's text and diff, written by its author.
+  The worker writes nothing. Its summary and findings are posted on the pull request as short plain
+  text, without working links or mentions.
 - **The desk.** The page calls only this plugin's routes on your Hermes backend. Your write token
   merges (`/merge`, pinned to the shown commit) and reads your merge rights (`/desk`,
   `/repo-pulls`). `/comment` posts your words as you. `/park` and `/unpark` write only
-  `parked.json`. `/setting` saves `you` and the four switches through `hermes config set`. "Create a
-  reviewer profile" asks first. It runs `hermes profile create --clone-from`, which copies
-  `config.yaml`, `SOUL.md` and the `.env` with all its keys. Then `hermes memory reset` erases the
-  copy's memories and `hermes config unset` removes Forgebrücke's two tokens. `/reload-tokens` reads
-  those two tokens again through Hermes' secret loader and keeps them in memory; it restarts
-  nothing. "Ask Hermes" opens a chat with a draft and sends nothing. A process that can call these
-  routes can do the same, so keep Hermes' approvals on.
+  `parked.json`. `/setting` saves `you` and the five switches through `hermes config set`. "Create a
+  reviewer profile" asks first. Then `hermes profile create --clone-from` copies
+  `config.yaml`, `SOUL.md` and the `.env` with all its keys. `hermes memory reset` erases the
+  copy's memories and `hermes config unset` removes Forgebrücke's two tokens. To check the copy,
+  Forgebrücke reads `MEMORY.md` and `USER.md` in both profiles and keeps only hashes. `/reload-tokens` reads
+  those two tokens again through Hermes' secret loader; it restarts nothing. "Ask Hermes" only
+  drafts a chat. Any process that can call these routes can do this, so keep Hermes' approvals on.
 - **Guard.** A tool call that would edit the profile's settings or secrets, this plugin's files or
-  its data folder asks you first. The guard catches direct routes, not every script.
+  its data folder asks you first. It catches direct routes, not every script.
 - **Git credential helper** (only where you set it up). It prints Hermes' token for your Forgejo
-  address, nothing for another host, and never your write token. Git keeps no cached copy.
+  address only, and never your write token.
 - **Process and state.** The plugin runs inside the Hermes gateway. Under `plugins.isolation: host`
   it loads without the mention channel. State, run records, `receipts.jsonl`, `desk-actions.jsonl`
   and `lessons.json` live in your profile's plugin data folder.
@@ -179,8 +183,8 @@ Optional:
 
 ## Uninstall
 
-Run `hermes plugins remove forgebruecke` in every place you installed it. The tokens in the
-profile's `.env` and the plugin's data folder stay. Revoke the tokens in Forgejo.
+Run `hermes plugins remove forgebruecke` wherever you installed it. The tokens in the profile's
+`.env` and the plugin's data folder stay. Revoke the tokens in Forgejo.
 
 ## Contributing
 

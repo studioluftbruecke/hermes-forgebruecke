@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.0.28
+
+- **Security: a mention could read your files.** In 0.0.27 and earlier, someone with write access to a repo could write
+  `@file:notes.md` or `@folder:.` in a mention. Hermes then put that text file or folder list from its working folder,
+  your home folder by default, into the prompt, and the answer could show it to everyone in the repo. That includes
+  `MEMORY.md`. Now such a reference in a mention, or in a pull request a flow reviews, stays plain text.
+- **Mentions may pause until you choose.** Hermes puts a profile's memory (`MEMORY.md`, `USER.md` or a memory service)
+  into every turn, also one that answers a mention for everyone to read. Mentions now pause while the profile has
+  memory. Flows, reviews and review requests go on. Answer mentions from another profile without memory, switch the
+  memory off, or switch on "Let mention answers use my memory" on the Forgebrücke page. It counts from the next poll,
+  without another restart. Mentions written during the pause are answered then, at most three per thread.
+- After the update, and whenever memory was removed, each Forgejo thread starts a new Hermes session. The old one kept
+  the memory in its stored prompt.
+- A Forgejo mention can run only the tools `platform_toolsets.forgebruecke` names. Before, Hermes also gave it every
+  enabled MCP server and the tools of your other plugins, although the README said otherwise. To keep an MCP server
+  for mentions, add its own name to the list. A list with `all`, `*`, `hermes` or a browser toolset now pauses
+  mentions; flows go on.
+- The mention channel keeps answering after Hermes loads its plugins again while the gateway runs, for example when
+  you enable another plugin. Before, every poll could fail until a gateway restart, when Hermes' account is not an
+  admin of the repo.
+- After an update, switch the plugin off and on: the desk and settings pages then run the new version's server code.
+  Before, they kept the old code until Hermes was restarted. If the page still behaves as before, restart Hermes once.
+- Cancel cancels from the keyboard too. In the dialogs for merging, the reviewer profile, "Let Hermes write" and
+  Park, Enter or Space on Cancel used to confirm. The first three now open on Cancel.
+- When Hermes makes the reviewer profile but cannot finish cleaning it, the settings page now says so and cleans it
+  on one click. Before, the next click answered that all was fine while the copy still held your write token. The
+  warning stays until no entry of your own memory is left in the copy. A memory file in which the reviewer has learned
+  something is never erased: the page names it, and you delete your entries there. If an
+  earlier version left you cleaning commands you never ran, run them now: `hermes -p forgebruecke-reviewer memory reset
+  --yes --target all`, then `hermes -p forgebruecke-reviewer config unset` for `FORGEBRUECKE_BOT_ACCOUNT_TOKEN` and
+  `FORGEBRUECKE_PERSONAL_WRITE_TOKEN`.
+- The flow template `solo-with-agents` works on any repo. It waited for two checks only the author's server posts,
+  so every flow failed after two hours. Name your own with `checks`; without them it waits for no CI. A flow file you
+  made from it earlier still waits for `devops/tests` and `devops/review`: replace those names or remove the gate.
+- A check name may hold spaces and brackets, as Forgejo Actions writes them: `build.yml / test (pull_request)`.
+  When a name is refused, the message shows the character that is not allowed.
+- A flow that fails after it merged into a branch such as `staging` says so, and says when Forgejo's answer to the
+  merge was lost. Before, its comment said "Nothing was merged".
+- The security audit names a webhook by its host and id. It no longer shows the full address, which for Discord,
+  Slack and others is the password.
+- A protection preset keeps the required checks a branch already has, unless the call names new ones, and keeps
+  its list of who may push or merge (people, teams, deploy keys) where the preset has none, and a rule that binds
+  admins. The audit's own advice used to switch them off.
+- A comment, merge or mirror that Forgejo took is no longer reported as failed when only reading it back failed.
+  Repeating it used to post the comment twice. The merge now also shows in the action log.
+- `creators` on a flow's check gate now decides who can turn it green: only the named accounts' checks count.
+  Before, anyone's check opened the gate and the status comment only mentioned it. With a pattern such as `ci/*`, a
+  matching check from someone else keeps the gate waiting. A gate that such a check opened earlier is judged again.
+- A review no longer starts when the pull request changed while its diff was read, so a verdict always belongs to
+  the commit the reviewer saw.
+- The settings prompt now says what happens to which guarded file, for example "This call runs sed on
+  /home/you/.hermes/config.yaml. It also runs rm on /home/you/.hermes/.env." Up to five are named, the rest are counted.
+  For `hermes config set` it names the setting ("on the setting approvals.mode (new value: off)"). It no longer quotes
+  the command, so nothing secret in a command can show up in it.
+- Writing a long table or list, or a page with a picture in it, no longer hangs the settings guard. Before, about 200
+  rows could block every tool of the profile for a minute.
+- An edit that `patch` receives as a patch text now asks before it changes the plugin's code, its data or the
+  profile's settings, and is refused in unattended runs. Before, only edits with a `path` asked. A patch text with a
+  file line that Forgebrücke cannot read asks too.
+- A `hermes` command is now read much as the shell reads it, and the question names every one it finds. Before, a line break after a backslash, quotes inside a word or a
+  variable could take `hermes plugins disable forgebruecke` past the settings guard, in unattended runs too. A `hermes`
+  command whose verb cannot be read, such as `hermes $X`, now asks, and is refused in unattended runs. So does such a command as a
+  list of words in Python code.
+- The approval card says in its first sentence how many characters of a long text it leaves out, and shows the
+  start and the end of the text. The card of a commit status shows the link it posts.
+- Hermes' install scan rates the plugin "safe" again.
+- The approval card of a flow names every gate in its first sentence, so a long file cannot hide one.
+  Those that promote or merge come first.
+
 ## 0.0.27
 
 - The settings guard now includes a truncated, secret-scrubbed excerpt of the intercepted command (with `workdir` when set), target path, or code in the approval prompt so you can verify what you are approving.

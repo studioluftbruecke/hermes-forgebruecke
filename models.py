@@ -34,7 +34,9 @@ PROTECTED_NAMES = ("main", "master")  # never a promote target, whatever the for
 FLOW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
-_CONTEXT_RE = re.compile(r"^[A-Za-z0-9*?][A-Za-z0-9._/*?-]{0,99}$")
+# Forgejo Actions posts `<workflow> / <job> (<event>)`, and a workflow or job is named freely. No character that hides
+# or restyles text, and no @: people read these names in approval cards and comments.
+_CONTEXT_RE = re.compile(r"^[\w*?][\w .,:;/()\[\]&+=!*?-]{0,254}(?<! )\Z")
 _USER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 _REPO_GLOB_RE = re.compile(r"^[A-Za-z0-9_.*?\[\]-]+/[A-Za-z0-9_.*?\[\]-]+$")
 GATE_KEYS = {
@@ -202,6 +204,29 @@ def _strs(v: Any, where: str, errors: list, pattern: re.Pattern) -> tuple:
     return tuple(v)
 
 
+def _contexts(v: Any, where: str, errors: list) -> tuple:
+    names = [v] if isinstance(v, str) else v
+    if isinstance(names, list) and all(isinstance(x, str) for x in names):
+        refused = next((x for x in names if not _CONTEXT_RE.match(x)), None)
+        if refused is not None:
+            errors.append(f"{where}: {_context_problem(refused)}")
+            return ()
+    return _strs(v, where, errors, _CONTEXT_RE)
+
+
+def _context_problem(name: str) -> str:
+    """Why ``name`` is refused. It shows the one character, by number when a reader could not see it, never the name."""
+    def shown(c: str) -> str:
+        return repr(c) if c.isprintable() else f"U+{ord(c):04X}"
+    hint = "Write ? in its place, which stands for any character"
+    bad = next((c for c in name if not _CONTEXT_RE.match("a" + c + "a")), None)
+    if bad is not None:
+        return f"{shown(bad)} is not allowed in a check name. {hint}"
+    if not 1 <= len(name) <= 255 or name != name.strip(" "):
+        return "a check name has 1 to 255 characters and no space at either end"
+    return f"a check name cannot start with {shown(name[0])}. {hint}"
+
+
 def _gate(i: int, raw: Any, errors: list, warnings: list, *, flow_id: str) -> Optional[dict]:
     where = f"gates[{i}]"
     if isinstance(raw, dict) and len(raw) == 1 and next(iter(raw)) in GATE_TYPES:
@@ -231,9 +256,9 @@ def _gate(i: int, raw: Any, errors: list, warnings: list, *, flow_id: str) -> Op
         if not isinstance(g.get("lens"), str) or not g["lens"].strip():
             errors.append(f"{w}.lens must be a word such as correctness")
     elif gtype == "check":
-        g["contexts"] = _strs(g.get("contexts"), f"{w}.contexts", errors, _CONTEXT_RE)
+        g["contexts"] = _contexts(g.get("contexts"), f"{w}.contexts", errors)
         if not g["contexts"]:
-            errors.append(f"{w}: name the status contexts to wait for (contexts: [devops/tests])")
+            errors.append(f"{w}: name the status contexts to wait for (contexts: [ci/tests])")
         if any(c.startswith(f"forgebruecke/{flow_id}/") for c in g["contexts"]):
             errors.append(f"{w}: a check cannot wait for this flow's own statuses (forgebruecke/{flow_id}/...)")
         g["creators"] = _strs(g.get("creators"), f"{w}.creators", errors, _USER_RE)
@@ -246,7 +271,7 @@ def _gate(i: int, raw: Any, errors: list, warnings: list, *, flow_id: str) -> Op
             errors.append(f"{w}: to: {to} is not allowed. A flow never merges into {to}; that merge is yours")
         if g.get("then") not in THEN:
             errors.append(f"{w}.then must be one of {', '.join(THEN)}")
-        g["contexts"] = _strs(g.get("contexts"), f"{w}.contexts", errors, _CONTEXT_RE)
+        g["contexts"] = _contexts(g.get("contexts"), f"{w}.contexts", errors)
         if g.get("then") == "verify_deploy" and not g["contexts"]:
             errors.append(f"{w}: then: verify_deploy needs contexts, the deploy statuses to wait for")
         g["timeout_min"] = _int(g["timeout_min"], f"{w}.timeout_min", errors, 1, 1440)

@@ -42,7 +42,7 @@ def source(tmp_path):
 
 def test_without_the_confirm_nothing_runs_and_the_answer_names_what_a_copy_takes(tmp_path):
     hermes = CloningHermes(tmp_path / "profiles")
-    status, body = desk.api_create_reviewer({}, source="coding", home=source(tmp_path), run=hermes, hermes="/bin/hermes")
+    status, body = desk.api_create_reviewer({}, source="coding", data_dir=tmp_path, home=source(tmp_path), run=hermes, hermes="/bin/hermes")
     assert status == 409 and body["error"] == "confirm_needed" and hermes.calls == []
     for name in ("config.yaml", ".env", "SOUL.md", "MEMORY.md", "USER.md"):
         assert name in body["message"], name
@@ -50,7 +50,7 @@ def test_without_the_confirm_nothing_runs_and_the_answer_names_what_a_copy_takes
 
 def test_a_confirmed_copy_has_no_memories(tmp_path):
     hermes = CloningHermes(tmp_path / "profiles")
-    status, body = desk.api_create_reviewer({"confirm": True}, source="coding", home=source(tmp_path), run=hermes,
+    status, body = desk.api_create_reviewer({"confirm": True}, source="coding", data_dir=tmp_path, home=source(tmp_path), run=hermes,
                                             hermes="/bin/hermes")
     assert status == 200 and body["ok"] and body["created"]
     reviewer = tmp_path / "profiles" / desk.REVIEWER
@@ -61,4 +61,4 @@ def test_a_confirmed_copy_has_no_memories(tmp_path):
 
 
 def test_the_page_shows_the_same_sentence_the_route_asks_to_confirm():
-    assert desk.reviewer_copy_text("coding") == desk.api_create_reviewer({}, source="coding", hermes="/x")[1]["message"]
+    assert desk.reviewer_copy_text("coding") == desk.api_create_reviewer({}, source="coding", data_dir=None, hermes="/x")[1]["message"]

@@ -45,7 +45,6 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "HERMES_HOME", "USER", "LOGNAME")
 MAX_DIFF = 120_000
 MAX_ANSWER = 64_000  # bytes of a worker's answer read at most; a verdict is a few hundred
 MAX_SUMMARY, MAX_FINDINGS, MAX_FILE, MAX_PROBLEM = 300, 10, 200, 300
@@ -56,11 +55,9 @@ _GONE = object()  # what _lives_since answers for a pid no living process has
 
 
 def child_env(source: Optional[dict] = None) -> dict:
-    src = os.environ if source is None else source
-    env = {k: src[k] for k in ENV_ALLOW if src.get(k)}
-    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env = importlib.import_module(".profile", (__package__ or "").rpartition(".")[0]).other_profile_env(source)
     env["HERMES_EPHEMERAL_SYSTEM_PROMPT"] = REVIEW_SYSTEM
-    tmp = src.get("TMPDIR") or "/tmp"
+    tmp = env.get("TMPDIR") or "/tmp"
     env["TMPDIR"] = tmp if len(tmp) <= 60 else "/tmp"
     return env
 
@@ -109,6 +106,12 @@ def build_prompt(*, flow_id: str, gate_key: str, lens: str, repo: str, pr: int, 
         cut = (f"The diff below is cut after {MAX_DIFF} of {len(diff)} characters, so part of the change is hidden "
                "from you. Answer the verdict fail, and say in the summary that the diff was too large to review.\n\n")
         diff = diff[:MAX_DIFF]
+    # `hermes chat` expands `@file:` and `@url:` in the prompt it gets, as in any message.
+    inert = importlib.import_module(".reference", (__package__ or "").rpartition(".")[0]).inert
+    written = (title, body, diff)
+    title, body, diff = map(inert, written)
+    if (title, body, diff) != written:
+        cut += "In the text below, \uff20 stands for an @ in the original. Do not report it.\n\n"
     fence = _fence(title, body, diff)
     return f"""You are the {gate_key} gate of the Forgebrücke flow "{flow_id}". Review one pull request for {lens}.
 

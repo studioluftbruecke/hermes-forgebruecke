@@ -6,12 +6,12 @@ import pytest
 
 from fb_fakes import sub
 
-approval = sub("approval")
+settings_guard = sub("guard")
 HOME = pathlib.Path("/srv/data/profiles/coding")
 
 
 def shell(command):
-    return approval.settings_touch("terminal", {"command": command}, HOME)
+    return settings_guard.settings_touch("terminal", {"command": command}, HOME)
 
 
 @pytest.mark.parametrize("command", [

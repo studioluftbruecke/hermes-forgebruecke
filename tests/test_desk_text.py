@@ -26,7 +26,7 @@ def test_the_manifest_describes_the_plugin_in_under_200_characters():
 
 
 def test_every_setting_is_one_sentence_of_at_most_140_characters():
-    assert len(FIELDS) == 13
+    assert len(FIELDS) == 14
     for key, (label, text) in FIELDS.items():
         assert len(text) <= 140, (key, len(text))
         assert one_sentence(text), (key, text)

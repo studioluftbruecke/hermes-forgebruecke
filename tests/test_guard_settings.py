@@ -5,6 +5,7 @@ import pytest
 from fb_fakes import sub
 
 approval = sub("approval")
+settings_guard = sub("guard")
 
 
 @pytest.fixture
@@ -16,7 +17,7 @@ def home(tmp_path):
 
 
 def shell(home, command, **args):
-    return approval.settings_touch("terminal", {"command": command.format(home=home, root=home.parent), **args}, home)
+    return settings_guard.settings_touch("terminal", {"command": command.format(home=home, root=home.parent), **args}, home)
 
 
 @pytest.mark.parametrize("command", [
@@ -112,7 +113,7 @@ def test_a_start_folder_that_holds_the_profile_or_lies_in_it_does_not_clear_a_ba
 @pytest.mark.parametrize("folder", ["forgebruecke", "agent-plugin-forgebruecke-d5cd4631"])
 def test_the_plugins_data_folder_is_guarded_like_its_code(home, folder):
     data = home / "plugin-data" / folder
-    touch = approval.settings_touch
+    touch = settings_guard.settings_touch
     assert "own data" in touch("write_file", {"path": str(data / "flows" / "overrides" / "demo.yml")}, home)
     assert "own data" in touch("patch", {"path": str(data / "flows" / "control.json")}, home)
     assert "own data" in touch("patch", {"path": f"plugin-data/{folder}/flows/control.json"}, home)

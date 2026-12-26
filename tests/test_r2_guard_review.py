@@ -7,7 +7,7 @@ import pytest
 
 from fb_fakes import sub
 
-approval = sub("approval")
+settings_guard = sub("guard")
 SED = "sed -i 's/dry_run: true/dry_run: false/' "
 
 
@@ -26,7 +26,7 @@ def shell(home, command, workdir=None):
     args = {"command": command.format(home=home, repo=repo)}
     if workdir:
         args["workdir"] = workdir.format(home=home, repo=repo)
-    return approval.settings_touch("terminal", args, home)
+    return settings_guard.settings_touch("terminal", args, home)
 
 
 @pytest.mark.parametrize("command", [
@@ -107,5 +107,5 @@ def test_many_flags_after_hermes_cost_no_time(home):
 
 
 def test_a_path_the_system_refuses_is_judged_not_raised(home):
-    assert approval.settings_touch("write_file", {"path": "/x/a\x00b"}, home) is None
-    assert approval.settings_touch("terminal", {"command": "rm /x/a\x00b", "workdir": "/srv/r"}, home) is None
+    assert settings_guard.settings_touch("write_file", {"path": "/x/a\x00b"}, home) is None
+    assert settings_guard.settings_touch("terminal", {"command": "rm /x/a\x00b", "workdir": "/srv/r"}, home) is None

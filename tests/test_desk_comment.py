@@ -48,11 +48,11 @@ def test_preview_and_approvals_do_not_hold_his_own_comment(tmp_path):
     assert comment(f, gs, sec, tmp_path)[1]["ok"] is True
 
 
-def test_a_read_back_that_differs_is_not_posted(tmp_path):
+def test_a_read_back_that_differs_says_so_and_does_not_ask_for_a_second_try(tmp_path):
     f, gs, sec = kit()
     f.data[DEMO]["read_back_body"] = "something else"
     status, out = comment(f, gs, sec, tmp_path)
-    assert status == 200 and out["ok"] is False and "different text" in out["message"]
+    assert status == 200 and out["ok"] is True and out["read_back"] is False and "different text" in out["message"]
 
 
 def test_without_write_issue_the_feature_is_dark_and_nothing_is_sent(tmp_path):

@@ -61,6 +61,7 @@ DEFAULTS: dict = {
     "default_review_profile": "",  # empty: the profile Forgebrücke runs in
     "dry_run": True,
     "review_every_pr": True,
+    "mention_memory": False,
 }
 
 SettingGetter = Callable[[str, Any], Any]
@@ -95,6 +96,7 @@ class Settings:
     default_review_profile: str = ""
     dry_run: bool = True
     review_every_pr: bool = True
+    mention_memory: bool = False  # a mention turn may carry the profile's memory (profile.carried_memory)
     warnings: tuple = field(default=(), compare=False)
     mentions_elsewhere: bool = True  # in a repo no rule names; off when a rule could not be read
 
@@ -114,7 +116,8 @@ class Settings:
                 "mention_authors": list(self.mention_authors), "writes": [r.to_dict() for r in self.writes],
                 "flows_path": self.flows_path, "audit_enabled": self.audit_enabled,
                 "learn_mode": self.learn_mode, "default_review_profile": self.default_review_profile,
-                "dry_run": self.dry_run, "review_every_pr": self.review_every_pr}
+                "dry_run": self.dry_run, "review_every_pr": self.review_every_pr,
+                "mention_memory": self.mention_memory}
 
 
 _TOKEN_RE = re.compile(r"[\x21-\x7e]+")
@@ -334,5 +337,6 @@ def load_settings(get_setting: SettingGetter, here: Optional[Callable[[], str]] 
         default_review_profile=profile,
         dry_run=_as_bool("dry_run", raw("dry_run"), w),
         review_every_pr=_as_bool("review_every_pr", raw("review_every_pr"), w),
+        mention_memory=_as_bool("mention_memory", raw("mention_memory"), w),
         warnings=tuple(w), mentions_elsewhere=mentions_elsewhere,
     )

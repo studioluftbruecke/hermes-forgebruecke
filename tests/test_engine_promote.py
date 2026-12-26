@@ -1,4 +1,6 @@
 """The promote gate's own pull request, and what happens when the forge refuses to open it."""
+import pytest
+
 from fb_fakes import HEAD_SHA
 from fb_fakes_engine import FLOW, PROMOTE, Kit, engine_env  # noqa: F401
 
@@ -36,6 +38,55 @@ def test_a_refused_promotion_pull_request_fails_the_gate_once(tmp_path):
     assert promote["detail"].startswith("the pull request into staging could not be opened: ")
     assert [b["state"] for b in k.status_posts()] == ["failure"] and len(k.notifies()) == 1
     assert [r["errors"] for r in reports] == [[], [], []]
+
+
+def failure_comment(k):
+    return next(c for c in k.comments() if "gate failed on" in c)
+
+
+def test_a_failure_after_the_merge_into_staging_does_not_say_nothing_was_merged(tmp_path):
+    k = Kit(tmp_path, flow={**FLOW, "gates": [
+        {"promote": {"to": "staging", "then": "verify_deploy", "contexts": ["deploy/*"], "timeout_min": 30}}, {"human": {}}]})
+    k.staging()
+    k.tick()
+    assert len(k.sent("/merge", "POST")) == 1
+    k.clock.t += 31 * 60
+    k.tick()
+    said = failure_comment(k)
+    assert "no deploy check on staging" in said and "Nothing was merged" not in said
+    assert "This commit is already merged into staging. Nothing else was merged." in said
+
+
+def test_a_later_gate_that_fails_names_the_staging_merge_too(tmp_path):
+    k = Kit(tmp_path, flow={**FLOW, "gates": [
+        {"promote": {"to": "staging"}}, {"check": {"contexts": ["ci/late"], "timeout_min": 30}}, {"human": {}}]})
+    k.staging()
+    for _ in range(3):
+        k.tick()
+    k.clock.t += 31 * 60
+    k.tick()
+    assert "already merged into staging" in failure_comment(k)
+
+
+@pytest.mark.parametrize("status, says", [
+    (502, "It is not known whether this commit was merged into staging. Nothing else was merged."),
+    (409, "Nothing was merged.")])
+def test_a_merge_into_staging_without_a_clear_answer_does_not_say_nothing_was_merged(tmp_path, status, says):
+    k = Kit(tmp_path, flow=PROMOTE)
+    k.staging()
+    k.transport.fail(lambda m, p: m == "POST" and p.endswith("/merge"), status=status)
+    k.tick()
+    said = failure_comment(k)
+    assert says in said and ("was refused" in said) is (status == 409)
+
+
+def test_a_failure_before_any_merge_says_nothing_was_merged(tmp_path):
+    k = Kit(tmp_path, flow={**FLOW, "gates": [{"check": {"contexts": ["ci/x"], "timeout_min": 30}}, *PROMOTE["gates"]]})
+    k.staging()
+    k.tick()
+    k.clock.t += 31 * 60
+    k.tick()
+    assert "Nothing was merged." in failure_comment(k) and k.sent("/merge") == []
 
 
 def test_no_merge_when_the_target_branch_is_missing_or_cannot_be_read(tmp_path):

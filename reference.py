@@ -28,6 +28,22 @@ _SHORT_RE = re.compile(r"^(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:[#!](?P<n
 _PATH_RE = re.compile(r"^/(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/(?:issues|pulls)/(?P<n>\d+))?/?$")
 
 
+# Where a reference starts, as Hermes reads it: `@diff`, `@staged`, or `@` and a word and a colon. Not in a mail
+# address or a path.
+_REFERENCE_START = re.compile(r"(?<![\w/])@(?=(?:diff|staged)\b|[A-Za-z][\w-]*:(?=\S|$))")
+
+
+def inert(text: str) -> str:
+    """``text`` with the ``@`` of every context reference made fullwidth, so Hermes expands none. Hermes replaces
+    `@file:notes.md` by the file in every message it gets, before any tool or hook. Text a Forgejo user wrote must
+    pass here before it goes into a prompt."""
+    try:
+        from agent.context_references import inert_references
+    except ImportError:  # Hermes before 1.0
+        return _REFERENCE_START.sub("\uff20", text)
+    return inert_references(text)
+
+
 def _mod(name: str):
     return importlib.import_module(f".{name}", __package__ or __name__.rpartition(".")[0])
 

@@ -25,7 +25,8 @@ def sentences():
 
 def test_the_readme_stays_under_1800_words():
     # Grown with the disclosures: the two-place section, the sidebar line, the review worker's limits, the
-    # background loops, the Desktop polling, the channel's send rule and what the reviewer profile copies.
+    # background loops, the Desktop polling, the channel's send rule, what the reviewer profile copies and what
+    # a mention turn can see.
     assert len(README.split()) < 1800, len(README.split())
 
 
@@ -66,7 +67,7 @@ def test_the_disclosures_name_what_runs_unasked_and_what_it_can_reach():
                  "must have Forgebrücke enabled",  # where the worker's lockdown holds
                  "forgebruecke tick", "cron", "loop in the Hermes gateway",  # the background ticks
                  "A hidden", "sidebar count",  # Desktop polling
-                 "copies `config.yaml`, `SOUL.md` and the `.env`", "memory reset",  # the reviewer copy
+                 "copies `config.yaml`, `SOUL.md` and the `.env`", "memory reset", "keeps only hashes",  # the reviewer copy
                  "restarts nothing"):
         assert fact in told, fact
     assert "writes a verdict file" not in told

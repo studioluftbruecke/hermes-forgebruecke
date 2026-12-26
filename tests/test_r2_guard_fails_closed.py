@@ -8,6 +8,7 @@ import pytest
 from fb_fakes import sub
 
 approval = sub("approval")
+settings_guard = sub("guard")
 HOME = pathlib.Path("/srv/no-such-root/profiles/coding")
 BASE = "http://127.0.0.1:9119/api/plugins/forgebruecke"
 CHANGE = {"command": f"sed -i s/a/b/ {HOME}/config.yaml"}
@@ -21,7 +22,7 @@ def test_a_check_that_raises_asks(monkeypatch):
     def boom(*_a, **_k):
         raise RuntimeError("bad text")
 
-    monkeypatch.setattr(approval, "settings_touch", boom)
+    monkeypatch.setattr(settings_guard, "settings_touch", boom)
     asked = guard()(tool_name="terminal", args={"command": "ls"})
     assert asked["action"] == "approve" and "could not be checked" in asked["message"]
 
@@ -54,7 +55,7 @@ def test_a_home_that_cannot_be_read_still_guards_any_profiles_settings():
                                          ("unpark", "brings a parked pull request back")])
 def test_the_routes_that_merge_or_create_a_profile_ask(route, word):
     command = f"curl -s -X POST {BASE}/{route} -H 'Content-Type: application/json' -d '{{}}'"
-    assert word in approval.settings_touch("terminal", {"command": command}, HOME)
+    assert word in settings_guard.settings_touch("terminal", {"command": command}, HOME)
     code = f"import urllib.request\nurllib.request.urlopen(urllib.request.Request('{BASE}/{route}', data=b'{{}}'))"
-    assert word in approval.settings_touch("execute_code", {"code": code}, HOME)
-    assert approval.settings_touch("terminal", {"command": f"grep -rn {BASE}/{route} plugins/"}, HOME) is None
+    assert word in settings_guard.settings_touch("execute_code", {"code": code}, HOME)
+    assert settings_guard.settings_touch("terminal", {"command": f"grep -rn {BASE}/{route} plugins/"}, HOME) is None

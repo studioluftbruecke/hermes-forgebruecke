@@ -29,6 +29,7 @@ import json
 import time
 from datetime import datetime, timezone
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 TOOL = "forgejo_repos"
 ACTIONS = ("overview", "audit", "import", "mirror", "create_from_template", "pack", "preset")
@@ -63,7 +64,7 @@ SCHEMA = {
                        "description": "pack and preset: which working style (default solo-with-agents)"},
             "branch": {"type": "string", "description": "preset: branch to protect (default: the default branch)"},
             "checks": {"type": "array", "items": {"type": "string"},
-                       "description": "preset: required check contexts"},
+                       "description": "preset: required check contexts (default: keep the branch's own)"},
             "second": {"type": "string", "description": "pack, team-of-two: second user name for CODEOWNERS"},
             "source": {"type": "string", "description": "import: https clone URL of a public repo"},
             "service": {"type": "string", "enum": list(SERVICES),
@@ -138,6 +139,29 @@ def preset_fields(name: str, owner: str, checks: list) -> dict:
             value = list(checks)
         out[key] = value
     return out
+
+
+def _keep_restrictions(branch: str, current: Optional[dict], wanted: dict, *, checks_given: bool) -> list:
+    """What a preset leaves as the branch has it: required checks unless the call names ``checks``, a push or merge
+    list where the preset has none (of users, teams or deploy keys), and a rule that binds admins. Drops those fields
+    from ``wanted`` and returns one line per kept restriction."""
+    current = current or {}
+    kept = []
+    if current.get("enable_status_check") and not checks_given:
+        del wanted["enable_status_check"], wanted["status_check_contexts"]
+        names = current.get("status_check_contexts")
+        kept.append(f"`{branch}`: keeps " + (_WORDS["status_check_contexts"](names) if names else "required checks on"))
+    for what in ("push", "merge"):
+        if current.get(f"enable_{what}_whitelist") and not wanted[f"enable_{what}_whitelist"]:
+            del wanted[f"enable_{what}_whitelist"], wanted[f"{what}_whitelist_usernames"]
+            who = [*(current.get(f"{what}_whitelist_usernames") or []),
+                   *(f"team {team}" for team in current.get(f"{what}_whitelist_teams") or []),
+                   *(["deploy keys"] if current.get(f"{what}_whitelist_deploy_keys") else [])]
+            kept.append(f"`{branch}`: keeps " + (f"who may {what}: {', '.join(who)}" if who else f"the {what} list"))
+    if current.get("apply_to_admins") and not wanted["apply_to_admins"]:
+        del wanted["apply_to_admins"]
+        kept.append(f"`{branch}`: keeps the rule for admins too")
+    return kept
 
 
 def protection_diff(branch: str, current: Optional[dict], wanted: dict) -> "tuple[dict, list]":
@@ -319,7 +343,9 @@ def make_spec():
             wanted["enable_status_check"] = False
         rules = access.writer().get(f"/repos/{repo}/branch_protections").data or []
         current = next((r for r in rules if (r.get("rule_name") or r.get("branch_name")) == branch), None)
+        kept = _keep_restrictions(branch, current, wanted, checks_given=bool(args.get("checks")))
         changed, lines = protection_diff(branch, current, wanted)
+        lines += kept
         if not changed:
             raise _refuse("nothing_to_do", f"`{branch}` in {repo} already matches the {preset} preset.")
         if current is None:
@@ -445,7 +471,12 @@ def make_spec():
         reader = access.writer()
         ForgejoError = _mod("client").ForgejoError
         if action == "mirror":
-            mirrors = reader.get(f"/repos/{repo}/push_mirrors").data or []
+            try:
+                mirrors = reader.get(f"/repos/{repo}/push_mirrors").data or []
+            except ForgejoError as e:
+                return {"ok": True, "sent": True, "mirrors": f"not readable ({e.status})",
+                        "message": f"Forgejo took the push mirror {repo} → {p.extra['target']} and its first sync, but "
+                                   "it could not be read back. Check the repo's mirror settings before you repeat it."}
             return {"ok": True, "sent": True, "mirrors": [{"remote": m.get("remote_address"),
                                                            "last_update": m.get("last_update"),
                                                            "last_error": m.get("last_error") or ""} for m in mirrors],
@@ -566,6 +597,17 @@ def short_overview(access, seen: dict, repo: str) -> dict:
             "protection": {"unknown": "needs admin"}, "open_prs": entry["open_prs"], "url": entry["url"]}
 
 
+def _hook_name(hook: dict) -> str:
+    """The receiver's scheme and host, and the hook's id. Never the rest of the address: for Discord, Slack and
+    others the path or the query is the credential."""
+    try:
+        url = urlsplit(str((hook.get("config") or {}).get("url") or ""))
+        host = f"{url.scheme}://{url.hostname}" + (f":{url.port}" if url.port else "") if url.hostname else ""
+    except ValueError:
+        host = ""
+    return f"{host or hook.get('type') or 'an unreadable address'} (hook {hook.get('id')})"
+
+
 def audit(access, repo: str, *, now: Optional[float] = None) -> dict:
     """Read-only. At most MAX_FINDINGS, most severe first; checks that need admin say so instead."""
     now = time.time() if now is None else now
@@ -600,7 +642,7 @@ def audit(access, repo: str, *, now: Optional[float] = None) -> dict:
             if not rule.get("enable_status_check") or not rule.get("status_check_contexts"):
                 add("no_required_checks", 2, f"`{base}` merges without required checks", "A pull request can be "
                     "merged while its checks are red or missing.", f"{url}/settings/branches",
-                    "Turn on required checks for the contexts your CI posts (for example devops/tests).")
+                    "Turn on required checks for the contexts your CI posts (for example ci/tests).")
             if not rule.get("required_approvals"):
                 add("approvals_off", 1, f"`{base}` needs no approval", "A pull request can be merged without anyone "
                     "else looking at it. Fine when you work alone with agents.", f"{url}/settings/branches",
@@ -621,7 +663,7 @@ def audit(access, repo: str, *, now: Optional[float] = None) -> dict:
         hooks = reader.get(f"/repos/{repo}/hooks").data or [] if admin else []
         for h in hooks:
             age = _days_since(h.get("updated_at"), now)
-            target = (h.get("config") or {}).get("url") or h.get("type")
+            target = _hook_name(h)
             if not h.get("active"):
                 add("webhook_inactive", 1, f"Webhook to {target} is switched off", "An inactive hook is easy to "
                     "switch on again by mistake.", f"{url}/settings/hooks", "Delete it if it is not needed.")

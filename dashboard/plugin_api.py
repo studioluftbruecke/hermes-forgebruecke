@@ -8,9 +8,10 @@
     POST /merge                       {repo, number, head_sha}: the merge button, with the write token of
                                       your account, only when the registry says it can merge
     POST /setting                     {key, value}: the settings page's switches and "Use this login". Saves
-                                      one of you, dry_run, review_every_pr, learn_mode, audit_enabled to the
+                                      one of you, dry_run, review_every_pr, learn_mode,
+                                      audit_enabled, mention_memory to the
                                       profile's plugin settings; never a token
-    POST /reviewer-profile            create `forgebruecke-reviewer` (or the command)
+    POST /reviewer-profile            create `forgebruecke-reviewer` (or the command), or finish cleaning it
     POST /reload-tokens               read Forgebrücke's two tokens again through Hermes' secret loader and
                                       use them in this process; ends nothing
     POST /park                        {repo, number, note?, wake_commits, seen{head_sha, comment_at, draft}}:
@@ -35,6 +36,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -42,7 +44,9 @@ from fastapi import APIRouter, Body, Query
 from fastapi.responses import JSONResponse
 
 PLUGIN = "forgebruecke"
-_PACKAGE = "hermes_forgebruecke_dashboard"
+# A new name per import: Hermes imports this file again after an update, and a fixed name would find the old
+# package in sys.modules. The old import keeps its own, so its running requests finish on their own code.
+_PACKAGE = f"hermes_forgebruecke_dashboard_{uuid.uuid4().hex[:8]}"
 
 router = APIRouter()
 
@@ -216,7 +220,8 @@ def setting(body: dict = Body(...)) -> JSONResponse:
 @router.post("/reviewer-profile")
 def reviewer_profile(body: dict = Body(default={})) -> JSONResponse:
     home, d = _home(), _desk()
-    return _reply(d.api_create_reviewer(body, source=d._mod("profile").current_name(home), home=home))
+    return _reply(d.api_create_reviewer(body, source=d._mod("profile").current_name(home), home=home,
+                                        data_dir=_data_dir(create=True)))
 
 
 @router.post("/reload-tokens")

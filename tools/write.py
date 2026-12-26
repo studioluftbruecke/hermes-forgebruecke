@@ -28,6 +28,7 @@ _BRANCH_RE = re.compile(r"^(?!/)(?!.*(?:\.\.|//))[A-Za-z0-9._/-]{1,200}(?<![/.])
 _USER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 WRITE_TOOLS = ("forgejo_comment", "forgejo_create_pr", "forgejo_status")
 PREVIEW_CHARS = 1500
+TAIL_CHARS = 500  # of a longer text the card shows its start and this much of its end
 
 
 def _mod(name: str):
@@ -69,10 +70,13 @@ class WritePlan:
             text = f"This changes Forgebrücke's flows in this profile: {self.summary.rstrip('.')}."
         else:
             text = f"This writes to {self.repo} as {bot}: {self.summary.rstrip('.')}."
-        if self.preview:
-            p = self.preview if len(self.preview) <= PREVIEW_CHARS else self.preview[:PREVIEW_CHARS] + "…"
-            text += f"\n\n{p}"
-        return text
+        shown, hidden = self.preview, len(self.preview) - PREVIEW_CHARS
+        if hidden > 0:
+            text += (f" {hidden:,} of the {len(shown):,} characters below are left out where marked. "
+                     "To read them all first, deny and ask Hermes for the text.")
+            shown = (f"{shown[:PREVIEW_CHARS - TAIL_CHARS]}\n\n[{hidden:,} characters left out]\n\n"
+                     f"{shown[-TAIL_CHARS:]}")
+        return f"{text}\n\n{shown}" if shown else text
 
 
 def _text(args: dict, key: str, what: str, *, required: bool = True) -> str:
@@ -207,7 +211,7 @@ def plan_status(access, args: dict) -> WritePlan:
         payload["target_url"] = target_url
     req = Request("POST", f"/repos/{repo}/statuses/{sha}", payload)
     return WritePlan("forgejo_status", repo, (req,), f"commit status {context} = {state} on {sha}",
-                     description or "(no description)")
+                     (description or "(no description)") + (f"\nLink: {target_url}" if target_url else ""))
 
 
 PLANNERS = {"forgejo_comment": plan_comment, "forgejo_create_pr": plan_create_pr, "forgejo_status": plan_status}

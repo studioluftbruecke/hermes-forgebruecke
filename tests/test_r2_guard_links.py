@@ -4,7 +4,7 @@ import pytest
 
 from fb_fakes import sub
 
-approval = sub("approval")
+settings_guard = sub("guard")
 
 
 @pytest.fixture
@@ -33,11 +33,11 @@ def test_a_link_to_the_profile_still_leads_to_its_settings_file(places, command,
     args = {"command": command.format(**places)}
     if workdir:
         args["workdir"] = workdir.format(**places)
-    assert approval.settings_touch("terminal", args, places["home"])
+    assert settings_guard.settings_touch("terminal", args, places["home"])
 
 
 def test_a_link_to_another_folder_is_not_the_profile(places, tmp_path):
     (tmp_path / "repo").mkdir()
     (tmp_path / "other").symlink_to(tmp_path / "repo")
-    assert approval.settings_touch("terminal", {"command": "sed -i s/a/b/ config.yaml",
+    assert settings_guard.settings_touch("terminal", {"command": "sed -i s/a/b/ config.yaml",
                                                 "workdir": str(tmp_path / "other")}, places["home"]) is None

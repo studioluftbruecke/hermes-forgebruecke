@@ -151,11 +151,12 @@ def test_switches_save_through_the_setting_route_and_writing_asks_once():
     switches = part("function Switches(", "function Features(")
     assert "value ? onWrite() : save('dry_run', true)" in switches and "ToggleRow" in switches
     assert {key for key in re.findall(r"\['(\w+)', '[^']+', '[^']+'\]", part("const SWITCHES", "const RULES"))} == {
-        "review_every_pr", "learn_mode", "audit_enabled"}
+        "review_every_pr", "learn_mode", "audit_enabled", "mention_memory"}
     assert ("const WRITE_CONFIRM = 'Hermes will send comments, pull requests and checks. Each follows Hermes’ approval "
             "setting; flows and review requests run on their own.'") in SOURCE
     assert "onConfirm: () => save('dry_run', false, true)" in SOURCE
-    assert set(re.findall(r"save\('(\w+)'", SOURCE)) | {"review_every_pr", "learn_mode", "audit_enabled"} == set(
+    assert set(re.findall(r"save\('(\w+)'", SOURCE)) | {"review_every_pr", "learn_mode", "audit_enabled",
+                                                              "mention_memory"} == set(
         sub("desk").SETTABLE)
 
 

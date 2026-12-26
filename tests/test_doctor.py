@@ -147,7 +147,7 @@ def test_register_wires_the_tool_the_cli_and_the_state(tmp_path):
                               "forgejo_create_pr", "forgejo_status", "forgejo_flows", "forgejo_repos"}
     assert set(ctx.cli) == {"forgebruecke"} and set(ctx.hooks) == {"pre_tool_call", "post_approval_response",
                                                                          "transform_llm_output"}
-    assert len(ctx.hooks["pre_tool_call"]) == 3  # the write gate, the guardrail guard and the review lockdown
+    assert len(ctx.hooks["pre_tool_call"]) == 4  # the write gate, the guardrail guard, the review and the mention lockdown
     channel = ctx.platforms["forgebruecke"]
     assert channel["display_tier"] == "minimal" and channel["required_env"] == ["FORGEBRUECKE_BOT_ACCOUNT_TOKEN"]
     assert "only write" in channel["platform_hint"]

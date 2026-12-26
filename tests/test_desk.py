@@ -357,38 +357,37 @@ def reviewer_home(tmp_path):
 
 def test_create_reviewer_removes_forge_tokens_through_hermes(tmp_path, no_env_file):
     home, hermes = reviewer_home(tmp_path), FakeHermes(tmp_path)
-    status, body = desk.api_create_reviewer({"confirm": True}, source="coding", home=home, run=hermes,
+    status, body = desk.api_create_reviewer({"confirm": True}, source="coding", data_dir=tmp_path, home=home, run=hermes,
                                             hermes="/bin/hermes")
     assert status == 200 and body["ok"] and body["created"]
     assert hermes.calls[0][:5] == ["profile", "create", desk.REVIEWER, "--clone-from", "coding"]
     assert hermes.keys == {"OPENCODE_GO_API_KEY"}
-    again = desk.api_create_reviewer({"confirm": True}, source="coding", home=home, run=hermes, hermes="/bin/hermes")[1]
-    assert again["created"] is False and len(hermes.calls) == 4
+    again = desk.api_create_reviewer({"confirm": True}, source="coding", data_dir=tmp_path, home=home, run=hermes, hermes="/bin/hermes")[1]
+    assert again["created"] is False and len(hermes.calls) == 3  # no memory in this profile, so no reset
 
 
 def test_a_source_without_the_write_token_still_gets_a_reviewer(tmp_path, no_env_file):
     hermes = FakeHermes(tmp_path, keys=("FORGEBRUECKE_BOT_ACCOUNT_TOKEN",))
-    body = desk.api_create_reviewer({"confirm": True}, source="coding", home=reviewer_home(tmp_path), run=hermes,
+    body = desk.api_create_reviewer({"confirm": True}, source="coding", data_dir=tmp_path, home=reviewer_home(tmp_path), run=hermes,
                                     hermes="/bin/hermes")[1]
     assert body["ok"] and body["created"] and hermes.keys == set()
 
 
 def test_a_failed_unset_answers_with_the_commands_still_to_run(tmp_path, no_env_file):
     hermes = FakeHermes(tmp_path, unset_error="✗ .env is read-only")
-    status, body = desk.api_create_reviewer({"confirm": True}, source="coding", home=reviewer_home(tmp_path),
+    status, body = desk.api_create_reviewer({"confirm": True}, source="coding", data_dir=tmp_path, home=reviewer_home(tmp_path),
                                             run=hermes, hermes="/bin/hermes")
     assert status == 200 and body["ok"] is False and body["error"] == "create_failed"
     assert body["command"].splitlines() == [
-        f"hermes -p {desk.REVIEWER} memory reset --yes --target all",
         f"hermes -p {desk.REVIEWER} config unset FORGEBRUECKE_BOT_ACCOUNT_TOKEN",
         f"hermes -p {desk.REVIEWER} config unset FORGEBRUECKE_PERSONAL_WRITE_TOKEN"]
-    assert "before a flow uses it" in body["message"]
+    assert "two tokens" in body["message"]
 
 
 def test_create_reviewer_without_hermes_shows_the_commands(tmp_path):
     home = tmp_path / "profiles" / "coding"
     home.mkdir(parents=True)
-    body = desk.api_create_reviewer({"confirm": True}, source="coding", home=home, hermes="", run=None)[1]
+    body = desk.api_create_reviewer({"confirm": True}, source="coding", data_dir=tmp_path, home=home, hermes="", run=None)[1]
     assert body["error"] == "run_it_yourself"
     assert body["command"].splitlines() == [
         f"hermes profile create {desk.REVIEWER} --clone-from coding --no-alias",

@@ -16,7 +16,12 @@ import {
   Badge,
   Button,
   Codicon,
-  ConfirmDialog,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   DisclosureCaret,
   DropdownMenu,
   DropdownMenuContent,
@@ -45,7 +50,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'forgebruecke'
 // The same string as plugin.yaml (tests/test_settings.py holds them equal). The routes answer Hermes' version,
 // so the pages can say when this half is older or newer.
-export const VERSION = '0.0.27'
+export const VERSION = '0.0.28'
 const PATH = '/forgebruecke'
 const TAG = '[' + ID + ']'
 const NAV_POLL_MS = 60000
@@ -672,10 +677,47 @@ export const PARK = {
   posted: you => 'Comment posted as @' + you + '.'
 }
 
-// Inputs inside ConfirmDialog: its content confirms on Enter and Space from anywhere (Desktop's
-// confirm-dialog.tsx), so every key but Enter stays in the input. Enter parks; Space types.
-const onlyEnter = event => {
-  if (event.key !== 'Enter') event.stopPropagation()
+// Not the SDK's ConfirmDialog: that one confirms on Enter and Space from anywhere inside it, a focused Cancel
+// included. Here a key presses the button that has the focus. It opens on Cancel, or on `focusRef`, whose Enter
+// confirms. `onConfirm` throws to stay open with the reason.
+function Confirm({ title, description, children, confirmLabel, busyLabel, focusRef, onClose, onConfirm }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const flight = useRef(false)
+  const cancelRef = useRef(null)
+  const run = async () => {
+    if (flight.current) return
+    flight.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      await onConfirm()
+      onClose()
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      flight.current = false
+      setBusy(false)
+    }
+  }
+  return el(Dialog, { onOpenChange: open => !open && !busy && onClose(), open: true },
+    el(DialogContent, {
+      className: 'max-w-md',
+      onKeyDown: event => {
+        if (event.key === 'Enter' && focusRef && event.target === focusRef.current) void run()
+      },
+      onOpenAutoFocus: event => {
+        event.preventDefault()
+        const first = focusRef || cancelRef
+        if (first.current) first.current.focus()
+      }
+    },
+    el(DialogHeader, {}, el(DialogTitle, {}, title), el(DialogDescription, {}, description)),
+    children,
+    error ? el('div', { role: 'alert', style: { ...S.text, color: T.yellow } }, error) : null,
+    el(DialogFooter, {},
+      el(Button, { disabled: busy, onClick: onClose, ref: cancelRef, variant: 'ghost' }, 'Cancel'),
+      el(Button, { disabled: busy, onClick: run, variant: 'default' }, (busy && busyLabel) || confirmLabel))))
 }
 
 export function seenOf(row) {
@@ -749,52 +791,38 @@ function ParkDialog({ row, you, canComment, onClose }) {
   const [commits, setCommits] = useState(true)
   const [post, setPost] = useState(false)
   const noteRef = useRef(null)
-  const flight = useRef(false)
   const posted = useRef(false)
   const { park } = useParking()
-  useEffect(() => {
-    // The dialog focuses its confirm button on open. This effect runs after the dialog's (a parent's effects
-    // follow its children's), and the tick keeps the note focused if Radix ever focuses later.
-    const timer = window.setTimeout(() => noteRef.current && noteRef.current.focus(), 0)
-    return () => window.clearTimeout(timer)
-  }, [])
   if (!row) return null
   const text = note.trim()
   const canPost = Boolean(canComment && you && text)
   const run = async () => {
-    if (flight.current) return // ConfirmDialog with dismissOnConfirm never goes busy: a second Enter lands here
-    flight.current = true
-    try {
-      if (canPost && post && !posted.current) {
-        const out = await rest('/comment', { method: 'POST', body: { repo: row.repo, number: row.number, body: text } })
-        if (!out || !out.ok) throw new Error((out && out.message) || 'The note was not posted.')
-        posted.current = true // a failed park and a second confirm never post it twice
-        setPost(false)
-      }
-      await park(row, { note: text, wakeCommits: commits, seen: seenOf(row) })
-    } finally {
-      flight.current = false
+    if (canPost && post && !posted.current) {
+      const out = await rest('/comment', { method: 'POST', body: { repo: row.repo, number: row.number, body: text } })
+      if (!out || !out.ok) throw new Error((out && out.message) || 'The note was not posted.')
+      posted.current = true // a failed park and a second confirm never post it twice
+      setPost(false)
     }
+    await park(row, { note: text, wakeCommits: commits, seen: seenOf(row) })
   }
   const box = (checked, onChange, label, test) =>
     el('label', { style: { ...S.line(6), fontSize: '0.75rem', color: T.primary, cursor: 'pointer' } },
-      el('input', { checked, onChange: e => onChange(e.target.checked), onKeyDown: onlyEnter, type: 'checkbox', 'data-test': test }), label)
-  return el(ConfirmDialog, {
+      el('input', { checked, onChange: e => onChange(e.target.checked), type: 'checkbox', 'data-test': test }), label)
+  return el(Confirm, {
     children: el('div', { style: S.col(8) },
       el('label', { style: S.col(4) },
         el('span', { style: S.small }, PARK.noteLabel),
         el('input', {
-          maxLength: 280, onChange: e => setNote(e.target.value), onKeyDown: onlyEnter, placeholder: PARK.notePlaceholder, ref: noteRef, type: 'text', value: note, 'data-test': 'park-note',
+          maxLength: 280, onChange: e => setNote(e.target.value), placeholder: PARK.notePlaceholder, ref: noteRef, type: 'text', value: note, 'data-test': 'park-note',
           style: { background: 'transparent', border: '1px solid ' + T.stroke, borderRadius: 6, color: T.primary, font: 'inherit', fontSize: '0.8125rem', padding: '5px 8px' }
         })),
       box(commits, setCommits, PARK.commits, 'park-commits'),
       canPost ? box(post, setPost, PARK.post(you), 'park-post') : null),
     confirmLabel: PARK.park,
     description: PARK.line,
-    dismissOnConfirm: true,
+    focusRef: noteRef,
     onClose,
     onConfirm: run,
-    open: true,
     title: PARK.title(row.number)
   })
 }
@@ -819,11 +847,12 @@ function CommentBox({ row, you, onClose }) {
     try {
       const out = await rest('/comment', { method: 'POST', body: { repo: row.repo, number: row.number, body: text } })
       if (!out || !out.ok) throw new Error((out && out.message) || 'Not posted.')
-      host.notify({ kind: 'success', message: PARK.posted(you), action: out.url ? { label: PARK.open, onClick: () => openExternal(out.url) } : undefined })
+      host.notify({ kind: 'success', message: out.read_back === false ? out.message : PARK.posted(you), action: out.url ? { label: PARK.open, onClick: () => openExternal(out.url) } : undefined })
       onClose()
       void client.invalidateQueries({ queryKey: qk(profile, 'desk') })
     } catch (error) {
-      host.notify({ kind: 'error', message: 'Not posted: ' + error.message })
+      // unsure: no answer came back, so the comment may be there
+      host.notify({ kind: 'error', message: (error.body && error.body.unsure ? '' : 'Not posted: ') + error.message })
     } finally {
       setBusy(false)
     }
@@ -1185,17 +1214,15 @@ function MergeDialog({ row, onClose }) {
     void client.invalidateQueries({ queryKey: key })
     void client.invalidateQueries({ queryKey: pullsKey })
   }
-  return el(ConfirmDialog, {
+  return el(Confirm, {
     children: el('div', { className: 'fb-merge-dialog', style: S.col(4) },
       el('div', { style: { fontSize: '0.75rem', color: T.primary } }, row.title),
       el('div', { style: S.small }, row.repo + ' #' + row.number + ', commit ', el('span', { style: S.mono }, row.head_sha.slice(0, 12)), ' into ' + (row.base || 'the base branch'))),
     confirmLabel: 'Merge as me',
     busyLabel: 'Merging',
-    doneLabel: 'Merged',
     description: 'Merges with your account, not as Hermes. If the branch moved, nothing is merged.',
     onClose,
     onConfirm: run,
-    open: true,
     title: 'Merge pull request #' + row.number + '?'
   })
 }
@@ -1344,7 +1371,8 @@ const WRITE_CONFIRM = 'Hermes will send comments, pull requests and checks. Each
 const SWITCHES = [
   ['review_every_pr', 'Ask me to review every pull request', 'Also for pull requests opened by others.'],
   ['learn_mode', 'Learn mode', 'Short Git lessons at your first milestones.'],
-  ['audit_enabled', 'Security audit', 'Read-only check of branch protection and keys.']
+  ['audit_enabled', 'Security audit', 'Read-only check of branch protection and keys.'],
+  ['mention_memory', 'Let mention answers use my memory', 'Everyone in the repo can then read it.']
 ]
 // His words for rules 2 and 3 (0.0.19 review). Rule 2's warning is the write token's risk sentence too
 // (capabilities.OWNER_RISK); tests/test_v0021_copy.py holds the two equal.
@@ -1528,27 +1556,40 @@ function HowItWorks({ s, startOpen }) {
 // The copy takes the profile's .env with every key, so the button only opens a confirm that says so (the
 // backend's sentence); the route refuses without `confirm: true`.
 function AgentReviews({ s }) {
+  const client = useQueryClient()
+  const profile = useProfile()
   const [answer, setAnswer] = useState(null)
   const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
   const create = async () => {
     try {
-      setAnswer(await rest('/reviewer-profile', { method: 'POST', body: { confirm: true } }))
+      // `hermes` may take 120 s to copy and 60 s for each of three commands after it
+      setAnswer(await rest('/reviewer-profile', { method: 'POST', body: { confirm: true }, timeoutMs: 330000 }))
     } catch (error) {
       setAnswer({ ok: false, message: error.message })
     }
+    await client.invalidateQueries({ queryKey: qk(profile, 'settings') })
+  }
+  const finish = async () => {
+    setBusy(true)
+    await create()
+    setBusy(false)
   }
   return el('section', { style: S.col(6), 'data-test': 'reviews' },
     el('div', { style: { ...S.row(8), ...S.text } },
       el('span', {}, 'Agent reviews run in profile ', el('span', { style: { ...S.mono, color: T.primary } }, s.default_review_profile || 'this one'), '.'),
       s.reviewer && !s.reviewer.exists ? el(Button, { onClick: () => setAsking(true), size: 'xs', variant: 'secondary' }, 'Create a reviewer profile') : null),
-    asking ? el(ConfirmDialog, {
+    s.reviewer && s.reviewer.warning
+      ? el('div', { style: { ...S.row(8), ...S.text, color: T.yellow }, 'data-test': 'reviewer-warning' },
+        el('span', {}, s.reviewer.warning),
+        el(Button, { disabled: busy, onClick: finish, size: 'xs' }, busy ? 'Cleaning' : 'Clean it now'))
+      : null,
+    asking ? el(Confirm, {
       confirmLabel: 'Copy the profile',
       busyLabel: 'Copying',
       description: s.reviewer.copies,
-      dismissOnConfirm: true,
       onClose: () => setAsking(false),
       onConfirm: create,
-      open: true,
       title: 'Create ' + s.reviewer.name + '?'
     }) : null,
     answer ? el('div', { style: { ...S.text, color: answer.ok ? T.green : T.yellow } }, answer.message, answer.command ? el('div', { style: { ...S.mono, color: T.primary, whiteSpace: 'pre-wrap' }, 'data-test': 'reviewer-command' }, answer.command) : null) : null)
@@ -1612,7 +1653,7 @@ function SettingsBody() {
     flows && flows.status === 'available' ? el(AgentReviews, { s }) : null,
     el(TwoPlaceNote, {}),
     confirming
-      ? el(ConfirmDialog, { confirmLabel: 'Let Hermes write', description: WRITE_CONFIRM, onClose: () => setConfirming(false), onConfirm: () => save('dry_run', false, true), open: true, title: 'Let Hermes write?' })
+      ? el(Confirm, { confirmLabel: 'Let Hermes write', description: WRITE_CONFIRM, onClose: () => setConfirming(false), onConfirm: () => save('dry_run', false, true), title: 'Let Hermes write?' })
       : null)
 }
 

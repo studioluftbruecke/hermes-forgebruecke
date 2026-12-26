@@ -4,7 +4,7 @@ import pytest
 
 from fb_fakes import sub
 
-approval = sub("approval")
+shelltext = sub("shelltext")
 
 
 @pytest.mark.parametrize("command", [
@@ -17,7 +17,7 @@ approval = sub("approval")
     "ls | xargs",
 ])
 def test_xargs_running_a_reader_replaces_nothing(command):
-    replaced, here = approval._replaced(command)
+    replaced, here = shelltext.replaced(command)
     assert replaced == [] and here is False
 
 
@@ -29,5 +29,5 @@ def test_xargs_running_a_reader_replaces_nothing(command):
     "ls | xargs sh -c 'rm $0'",
 ])
 def test_xargs_running_a_writer_still_counts_every_word(command):
-    replaced, _ = approval._replaced(command)
+    replaced, _ = shelltext.replaced(command)
     assert replaced, command

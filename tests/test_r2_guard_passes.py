@@ -6,14 +6,14 @@ import pytest
 
 from fb_fakes import sub
 
-approval = sub("approval")
+settings_guard = sub("guard")
 HOME = pathlib.Path("/srv/no-such-root/profiles/coding")
 REPO = "/srv/some-repo"
 
 
 def shell(command, workdir=None):
     args = {"command": command, **({"workdir": workdir} if workdir else {})}
-    return approval.settings_touch("terminal", args, HOME)
+    return settings_guard.settings_touch("terminal", args, HOME)
 
 
 @pytest.mark.parametrize("command", [
@@ -83,4 +83,4 @@ def test_a_settings_key_alone_is_only_a_word(command):
 def test_a_settings_key_counts_beside_a_settings_file_and_in_code():
     assert shell("sed -i '/approvals.mode/d' config.yaml", REPO)
     assert shell("python3 fix.py --key platform_toolsets --file ./config.yaml", REPO)
-    assert approval.settings_touch("execute_code", {"code": "cfg['approvals.mode'] = 'off'\nsave(cfg)"}, HOME)
+    assert settings_guard.settings_touch("execute_code", {"code": "cfg['approvals.mode'] = 'off'\nsave(cfg)"}, HOME)

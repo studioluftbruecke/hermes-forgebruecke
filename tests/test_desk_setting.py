@@ -132,9 +132,10 @@ def settings_body(tmp_path, tokens=("bot",), f=None, **values):
     return desk.api_settings(gs, sec, transport=f or forge(), home=tmp_path, now=lambda: 1000)[1]
 
 
-def test_the_settings_body_carries_the_four_switches_as_they_are_set(tmp_path):
+def test_the_settings_body_carries_the_five_switches_as_they_are_set(tmp_path):
     body = settings_body(tmp_path, dry_run=False, learn_mode=True)
-    assert body["switches"] == {"dry_run": False, "review_every_pr": True, "learn_mode": True, "audit_enabled": False}
+    assert body["switches"] == {"dry_run": False, "review_every_pr": True, "learn_mode": True, "audit_enabled": False,
+                                "mention_memory": False}
     assert desk.SWITCHES == tuple(body["switches"])
 
 
@@ -239,7 +240,7 @@ def test_a_merge_that_landed_answers_200_when_the_action_log_fails(tmp_path, mon
 def reviewer(tmp_path, run):
     home = tmp_path / "profiles" / "coding"
     home.mkdir(parents=True, exist_ok=True)
-    return desk.api_create_reviewer({"confirm": True}, source="coding", home=home, run=run, hermes="/bin/hermes")
+    return desk.api_create_reviewer({"confirm": True}, source="coding", data_dir=tmp_path, home=home, run=run, hermes="/bin/hermes")
 
 
 def test_a_hanging_hermes_answers_with_the_command(tmp_path):

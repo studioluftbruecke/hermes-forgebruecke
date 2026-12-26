@@ -405,6 +405,11 @@ def test_promote_merges_into_the_named_unprotected_branch_pinned_to_the_head(tmp
     assert pr_posts[0]["base"] == "staging" and k.gates()["promote"]["state"] == "passed"
 
 
+def test_a_child_on_windows_keeps_what_python_needs_to_start():
+    env = sub("profile").other_profile_env({"SYSTEMROOT": "C:\\Windows", "USERPROFILE": "C:\\u", "FORGEJO_TOKEN": "y"})
+    assert env["SYSTEMROOT"] == "C:\\Windows" and env["USERPROFILE"] == "C:\\u" and "FORGEJO_TOKEN" not in env
+
+
 def test_runner_child_env_drops_secrets_and_command_shape():
     env = runner_mod.child_env({"PATH": "/bin", "HOME": "/h", "FORGEBRUECKE_BOT_ACCOUNT_TOKEN": "x" * 10, "FORGEJO_TOKEN": "y",
                                 "OPENAI_API_KEY": "z", "TMPDIR": "/" + "t" * 80})

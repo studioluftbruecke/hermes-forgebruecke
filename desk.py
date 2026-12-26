@@ -30,7 +30,7 @@ Shapes (what the pane renders):
               setup[{id (url | bot | you | owner), state, value, problem, button}], forge_url, forge_error,
               tokens[Token], features[...], token_warnings[], next_step, profiles[], you, you_suggestion,
               you_source (write_token | repo_owner | null), switches{dry_run, review_every_pr, learn_mode,
-              audit_enabled}, default_review_profile, reviewer{exists, name, command}, settings_href}
+              audit_enabled, mention_memory}, default_review_profile, reviewer{exists, warning, name, command}, settings_href}
     Token    one row of ``capabilities.TOKENS`` (role, env, label, name, required, account, mint[], unlocks,
              never, risk?) plus what the probe found: set, login, scopes{} | null, error | null, is_admin, and
 
@@ -72,7 +72,7 @@ LATE_FLOOR_S = 600
 MAX_COMMENT = 140
 MAX_SUMMARY = 140
 COMMENT_PAGE = 10
-SWITCHES = ("dry_run", "review_every_pr", "learn_mode", "audit_enabled")
+SWITCHES = ("dry_run", "review_every_pr", "learn_mode", "audit_enabled", "mention_memory")
 SETTABLE = ("you",) + SWITCHES
 REVIEWER = "forgebruecke-reviewer"
 SETTINGS_HREF = "/settings?tab=plugins&agent=forgebruecke"
@@ -727,6 +727,8 @@ def api_settings(get_setting, get_secret, *, transport: Any = None, refresh: boo
                 "you": default.you or None, "you_suggestion": login or None, "you_source": source,
                 "switches": {key: bool(getattr(default, key)) for key in SWITCHES},
                 "reviewer": {"name": REVIEWER, "exists": REVIEWER in profiles,
+                             "warning": ((_reviewer_left(home, data_dir) or {}).get("text")
+                                         if REVIEWER in profiles else None),
                              "command": reviewer_command(profile.current_name(home)),
                              "copies": reviewer_copy_text(profile.current_name(home))},
                 "background": background(data_dir, default, now), "unprotected": unprotected,
@@ -1067,19 +1069,35 @@ def api_merge(get_setting, get_secret, body: Any, *, data_dir: Any, transport: A
             return 409, {"ok": False, "error": "head_moved", "message": f"The head moved to {head[:12]} after the desk "
                          "showed it; " + ("the flow checks the new head first." if flow_waiting else "reload the desk and look at the new commits first.") + " Nothing was merged."}
         writer.post(f"/repos/{repo}/pulls/{number}/merge", {"Do": "merge", "head_commit_id": sha})
-        after = writer.get(f"/repos/{repo}/pulls/{number}").data or {}
     except acc.Refusal as exc:
         return 403, _refusal_body(exc)
     except Exception as exc:  # Forgejo answered with an error: say what it said
         return 502, {"ok": False, "error": "forge_error", "message": getattr(exc, "message", str(exc))}
-    merged = bool(after.get("merged"))
+    after = _read_back(writer, f"/repos/{repo}/pulls/{number}")
+    merged = None if after is None else bool(after.get("merged"))
+    after = after or {}
     clear_desk_cache()
     note = _logged(data_dir, {"at": int(now()), "action": "merge", "repo": repo, "number": number, "head_sha": sha,
                               "merged": merged, "merge_sha": after.get("merge_commit_sha"), "lane": "owner"})
-    return 200, {"ok": merged, "merged": merged, "merge_sha": after.get("merge_commit_sha"),
+    return 200, {"ok": merged is not False, "merged": merged, "merge_sha": after.get("merge_commit_sha"),
                  "message": (f"Merged {repo}#{number} at {sha[:12]} with your account." if merged else
+                             _unread(f"the merge of {repo}#{number}") if merged is None else
                              "Forgejo accepted the request but the pull request is not merged. Open it in Forgejo."),
                  **note}
+
+
+def _read_back(client: Any, path: str) -> Optional[dict]:
+    """What Forgejo shows after a write it took, or None when it cannot be read. The write is done either way, so
+    this never raises: an error here must not read as a failed write."""
+    try:
+        data = client.get(path).data
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _unread(what: str) -> str:
+    return f"Forgejo took {what}, but it could not be read back. Check it in Forgejo."
 
 
 MAX_COMMENT_BODY = 10_000
@@ -1089,7 +1107,9 @@ def api_comment(get_setting, get_secret, body: Any, *, data_dir: Any, transport:
                 now: Callable[[], float] = time.time) -> "tuple[int, dict]":
     """The desk's Comment button: the user's words, posted with the user's write token (owner lane), on their click, as them.
     Hermes' approval setting and the preview switch do not apply (like Merge). No footer. The answer says
-    "posted" only after Forgejo reads the comment back with the same body."""
+    "posted as you" only after Forgejo reads the comment back with the same body. A comment Forgejo took is ``ok``
+    even when that read fails or differs (``read_back`` false), so nobody posts it twice; ``unsure`` marks an error
+    after which it may be there."""
     get_secret = _current(get_secret)
     body = body if isinstance(body, dict) else {}
     acc = _mod("access")
@@ -1111,19 +1131,22 @@ def api_comment(get_setting, get_secret, body: Any, *, data_dir: Any, transport:
         pr = writer.get(f"/repos/{repo}/pulls/{number}").data or {}
         if pr.get("merged") or pr.get("state") != "open":
             return 409, {"ok": False, "error": "not_open", "message": f"{repo}#{number} is no longer open. Nothing was posted."}
-        sent = writer.post(f"/repos/{repo}/issues/{number}/comments", {"body": text}).data or {}
-        back = writer.get(f"/repos/{repo}/issues/comments/{int(sent.get('id') or 0)}").data or {}
+        sent = writer.post(f"/repos/{repo}/issues/{number}/comments", {"body": text}).data
+        sent = sent if isinstance(sent, dict) else {}
     except acc.Refusal as exc:
         return 403, _refusal_body(exc)
     except Exception as exc:  # Forgejo answered with an error: say what it said
-        return 502, {"ok": False, "error": "forge_error", "message": getattr(exc, "message", str(exc))}
+        return 502, {"ok": False, "error": "forge_error", "message": getattr(exc, "message", str(exc)),
+                     "unsure": bool(getattr(exc, "may_have_landed", False))}
+    found = _read_back(writer, f"/repos/{repo}/issues/comments/{sent.get('id') or 0}")
+    back = found or {}
     who = (back.get("user") or {}).get("login") or "you"
     ok = str(back.get("body") or "").strip() == text
     clear_desk_cache()
     note = _logged(data_dir, {"at": int(now()), "action": "comment", "repo": repo, "number": number,
                               "id": sent.get("id"), "chars": len(text), "lane": "owner", "read_back": ok})
-    return 200, {"ok": ok, "id": sent.get("id"), "url": back.get("html_url") or sent.get("html_url"),
-                 "message": (f"Comment posted as @{who}." if ok else
+    return 200, {"ok": True, "read_back": ok, "id": sent.get("id"), "url": back.get("html_url") or sent.get("html_url"),
+                 "message": (f"Comment posted as @{who}." if ok else _unread("your comment") if found is None else
                              "Forgejo took the comment but reads back a different text. Open it in Forgejo."), **note}
 
 
@@ -1300,41 +1323,122 @@ def _log(data_dir: Any, record: dict) -> None:
 
 # What `hermes config unset` answers for a key the profile does not hold: nothing to remove, so not a failure.
 _NOT_SET = "Config key not set"
+MEMORY_FILES = {"memory": "MEMORY.md", "user": "USER.md"}  # by the name `hermes memory reset --target` has for it
+OUTSIDE_TOKENS = "A token that an outside source such as Bitwarden supplies stays: Forgebrücke cannot take it out there."
 
 
-def _cleanups() -> "list[list[str]]":
-    """The `hermes` arguments that make the copy fit for reviews: erase its memories (MEMORY.md, USER.md) and
-    remove Forgebrücke's two tokens. Hermes' own commands edit the profile; the plugin never opens its files."""
+def _cleanups(targets: Any = tuple(MEMORY_FILES), tokens: bool = True) -> "list[list[str]]":
+    """The `hermes` arguments that make the copy fit for reviews: erase the named memories and remove Forgebrücke's
+    two tokens. Hermes' own commands edit the profile."""
     s = _mod("settings")
-    return [["-p", REVIEWER, "memory", "reset", "--yes", "--target", "all"],
-            *(["-p", REVIEWER, "config", "unset", key] for key in (s.TOKEN_ENV, s.OWNER_TOKEN_ENV))]
+    target = "all" if len(targets) == len(MEMORY_FILES) else "".join(targets)
+    return [*([["-p", REVIEWER, "memory", "reset", "--yes", "--target", target]] if targets else []),
+            *(["-p", REVIEWER, "config", "unset", key] for key in (s.TOKEN_ENV, s.OWNER_TOKEN_ENV) if tokens)]
+
+
+def _as_typed(commands: list) -> str:
+    return "\n".join(" ".join(["hermes", *args]) for args in commands)
 
 
 def reviewer_command(source: str) -> str:
     """The commands the route runs, one per line, for a user who runs them himself."""
-    src = source or "<your profile>"
-    return "\n".join([f"hermes profile create {REVIEWER} --clone-from {src} --no-alias",
-                      *(" ".join(["hermes", *args]) for args in _cleanups())])
+    return _as_typed([["profile", "create", REVIEWER, "--clone-from", source or "<your profile>", "--no-alias"],
+                      *_cleanups()])
 
 
 def reviewer_copy_text(source: str) -> str:
     """What the copy takes, said before it is made (the page's confirm and the route's refusal without it)."""
     return (f"Hermes copies {source or 'your profile'} into {REVIEWER}: config.yaml, SOUL.md and the .env with every "
             "key in it, your provider and plugin keys included. Forgebrücke then erases the copy's memories "
-            "(MEMORY.md, USER.md) and removes its own two tokens. Review workers run without tools or memory in "
-            "any profile; a separate one keeps their sessions and model apart.")
+            f"(MEMORY.md, USER.md) and removes its own two tokens. {OUTSIDE_TOKENS} Review workers run "
+            "without tools or memory in any profile; a separate one keeps their sessions and model apart.")
 
 
-def api_create_reviewer(body: Any, *, source: str, home: Any = None, run: Callable = subprocess.run,
+def _memory_entries(home: Any) -> dict:
+    """``{target: [a hash per entry]}`` of a profile's two memory files, split as Hermes splits them. Raises
+    ``OSError`` for a file that is there and cannot be read."""
+    found = {}
+    for target, name in MEMORY_FILES.items():
+        try:
+            text = (Path(home) / "memories" / name).read_text(encoding="utf-8-sig", errors="surrogateescape")
+        except FileNotFoundError:
+            text = ""
+        found[target] = [hashlib.sha256(entry.strip().encode("utf-8", "surrogateescape")).hexdigest()
+                         for entry in text.split("\n§\n") if entry.strip()]
+    return found
+
+
+def _reviewer_note(data_dir: Any) -> Path:
+    """What is still to clean in the copy: ``{entries: [hashes of the owner's memory entries], tokens: bool, copied:
+    bool}``. Written before Hermes copies the profile, so a cleaning that failed or a host that ended in between is
+    still known. ``copied`` turns true when the copy's own entries are in it too."""
+    return Path(data_dir) / "reviewer-cleaning.pending"
+
+
+def _write_reviewer_note(data_dir: Any, entries: Any, tokens: bool, copied: bool = True) -> None:
+    note = {"entries": sorted(entries), "tokens": tokens, "copied": copied}
+    _mod("flows.state").atomic_write(_reviewer_note(data_dir), json.dumps(note))
+
+
+def _reviewer_left(home: Any, data_dir: Any) -> Optional[dict]:
+    """What is still to clean in the existing copy, or None. The memory files decide: once none of the owner's entries
+    is left in them, whoever removed them, the hashes go, and nothing is ever erased again. Then only the token
+    commands can be open, until each has run once. Never raises.
+
+    ``erase``: the targets with nothing but the owner's entries. ``entries`` is None when the note cannot be read."""
+    if not data_dir:
+        return None
+    profile = _mod("profile")
+    entries, tokens, folder = None, True, profile.profiles_root(home) / REVIEWER
+    try:
+        note = json.loads(_reviewer_note(data_dir).read_text(encoding="utf-8"))
+        entries, tokens = set(note["entries"]), bool(note["tokens"])
+        if not note["copied"]:  # the host ended during the copy: a memory saved just before it is not in the note
+            entries.update(*_memory_entries(home or profile.current_home()).values())
+        copy = _memory_entries(folder)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        where = getattr(exc, "filename", None) or _reviewer_note(data_dir)
+        return {"entries": entries, "erase": [], "tokens": tokens, "text":
+                f"Forgebrücke could not check whether {REVIEWER} still holds your memories, so it erases nothing there. "
+                f"It cannot read {where} ({type(exc).__name__})."
+                + ("" if entries is not None else " Delete that file when you have cleaned the copy.")}
+    owned = [target for target, found in copy.items() if entries.intersection(found)]
+    erase = [target for target in owned if entries.issuperset(copy[target])]
+    said = []
+    if erase:
+        said.append(f"{REVIEWER} was copied but not cleaned. It still holds your memories "
+                    f"({', '.join(MEMORY_FILES[target] for target in erase)}).")
+    said += [f"{folder / 'memories' / MEMORY_FILES[target]} holds your memories next to something {REVIEWER} has learned "
+             "itself. Forgebrücke erases nothing there. Delete your entries from that file."
+             for target in owned if target not in erase]
+    if tokens:
+        said.append(f"Forgebrücke has not yet removed its two tokens from {REVIEWER}.")
+    if not owned:
+        try:
+            if not tokens:
+                _reviewer_note(data_dir).unlink(missing_ok=True)
+            elif entries or not note["copied"]:
+                _write_reviewer_note(data_dir, (), tokens)
+        except OSError:
+            pass  # the next look tries again
+    return {"entries": entries if owned else set(), "erase": erase, "tokens": tokens, "text": " ".join(said)} if said else None
+
+
+def api_create_reviewer(body: Any, *, source: str, data_dir: Any, home: Any = None, run: Callable = subprocess.run,
                         hermes: Optional[str] = None) -> "tuple[int, dict]":
     """On the user's confirmed click in the desk's settings: copy the user's current profile as a reviewer profile, then
     erase the copy's memories and remove Forgebrücke's tokens from it, each through a `hermes` command. Without
-    ``confirm: true`` it only says what the copy would take. When the route cannot run Hermes, it answers with
-    the exact commands."""
+    ``confirm: true`` it only says what the copy would take. A copy that is not clean yet (``_reviewer_left``) is
+    cleaned on the next click; any other existing reviewer profile is left alone. When the route cannot run Hermes,
+    it answers with the exact commands."""
     profile = _mod("profile")
-    existing = profile.list_profiles(home) or []
-    command = reviewer_command(source)
-    if REVIEWER in existing:
+    created = REVIEWER not in (profile.list_profiles(home) or [])
+    left = None if created else _reviewer_left(home, data_dir)
+    command = reviewer_command(source) if created or not left else _as_typed(_cleanups(left["erase"]))
+    if not created and not left:
+        clear_cache()
         return 200, {"ok": True, "created": False, "name": REVIEWER, "message": f"{REVIEWER} already exists."}
     if not (isinstance(body, dict) and body.get("confirm") is True):
         return 409, {"ok": False, "error": "confirm_needed", "message": reviewer_copy_text(source)}
@@ -1343,33 +1447,59 @@ def api_create_reviewer(body: Any, *, source: str, home: Any = None, run: Callab
         return 200, {"ok": False, "error": "run_it_yourself", "command": command,
                      "message": "Run these commands in a terminal on the Hermes host. Then pick the profile in "
                                 "Hermes' settings."}
+
     def failed(message: str, command: str = command) -> "tuple[int, dict]":
         clear_cache()
         return 200, {"ok": False, "error": "create_failed", "command": command, "message": message}
-    try:
-        done = run([exe, "profile", "create", REVIEWER, "--clone-from", source, "--no-alias",
-                    "--description", "Forgebrücke reviewer: answers pull request review verdicts"],
-                   capture_output=True, text=True, timeout=120)
-    except subprocess.TimeoutExpired:
-        return failed("Hermes did not finish within 120 seconds. Run the commands in a terminal on the Hermes host.")
-    except OSError as exc:
-        return failed(f"Hermes could not be started ({type(exc).__name__}). Run the commands in a terminal on the "
-                      "Hermes host.")
-    if getattr(done, "returncode", 1) != 0:
-        return failed(_cap(getattr(done, "stderr", "") or getattr(done, "stdout", ""), 400))
-    left = []
-    for args in _cleanups():
+    if created:
         try:
-            out = run([exe, *args], capture_output=True, text=True, timeout=60)
-            removed = getattr(out, "returncode", 1) == 0 or _NOT_SET in str(getattr(out, "stderr", "") or "")
+            before = {entry for found in _memory_entries(home or profile.current_home()).values() for entry in found}
+            _write_reviewer_note(data_dir, before, tokens=True, copied=False)
+        except OSError as exc:
+            return failed("Forgebrücke could not read your memory files or write its data folder "
+                          f"({type(exc).__name__}), so nothing was copied.")
+        problem, ended = "Hermes did not create it.", True
+        try:
+            done = run([exe, "profile", "create", REVIEWER, "--clone-from", source, "--no-alias",
+                        "--description", "Forgebrücke reviewer: answers pull request review verdicts"],
+                       capture_output=True, text=True, timeout=120)
+            problem = _cap(getattr(done, "stderr", "") or getattr(done, "stdout", ""), 400) or problem
+        except subprocess.TimeoutExpired:
+            problem, ended = ("Hermes did not finish within 120 seconds. Run the commands in a terminal on the Hermes "
+                              "host."), False
+        except OSError as exc:
+            problem = (f"Hermes could not be started ({type(exc).__name__}). Run the commands in a terminal on the "
+                       "Hermes host.")
+        if REVIEWER not in (profile.list_profiles(home) or []):
+            if ended:  # after a timeout Hermes may still publish the copy, so the note stays
+                _reviewer_note(data_dir).unlink(missing_ok=True)
+            return failed(problem)
+        try:  # a memory saved between the note and the copy is the owner's too
+            copied = _memory_entries(profile.profiles_root(home) / REVIEWER)
+            _write_reviewer_note(data_dir, before.union(*copied.values()), tokens=True)
+        except OSError:
+            pass  # the first note stands
+        left = _reviewer_left(home, data_dir) or {"entries": None, "erase": []}
+    unset, absent = True, False
+    for args in _cleanups(left["erase"]):
+        try:
+            out = run([exe, *args], capture_output=True, text=True, timeout=60, env=profile.other_profile_env())
+            missing = _NOT_SET in str(getattr(out, "stderr", "") or "")
+            done = getattr(out, "returncode", 1) == 0 or missing
         except (subprocess.TimeoutExpired, OSError):
-            removed = False
-        if not removed:
-            left.append(" ".join(["hermes", *args]))
+            missing = done = False
+        if "unset" in args:
+            unset, absent = unset and done, absent or missing
+    if left["entries"] is not None:
+        try:
+            _write_reviewer_note(data_dir, left["entries"], tokens=not unset)
+        except OSError:
+            pass  # the older note stands and says more is open, not less
+    left = _reviewer_left(home, data_dir)
     if left:
-        return failed(f"{REVIEWER} exists now, but Hermes did not finish cleaning it. Run these commands in a "
-                      "terminal on the Hermes host before a flow uses it.", "\n".join(left))
+        return failed(left["text"], _as_typed(_cleanups(left["erase"], left["tokens"] and not unset)))
     clear_cache()
-    return 200, {"ok": True, "created": True, "name": REVIEWER,
-                 "message": f"Created {REVIEWER}. Next, pick it as the profile that runs agent reviews in Hermes' "
-                            "settings."}
+    return 200, {"ok": True, "created": created, "name": REVIEWER,
+                 "message": f"{'Created' if created else 'Cleaned'} {REVIEWER}. Next, pick it as the profile that runs "
+                            "agent reviews in Hermes' settings."
+                            + (f" Its .env did not hold both of Forgebrücke's tokens. {OUTSIDE_TOKENS}" if absent else "")}

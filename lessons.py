@@ -42,7 +42,7 @@ LESSONS = (
            "can open it in Forgejo, read the changed files, and comment on any line.", "first_pr"),
     Lesson("first_failed_check", "a failed check",
            "A check is a small report on one commit, for example `devops/tests = failure`. Failed means the code "
-           "on that commit did not pass; nothing was merged. Fix it on the same branch and push again: the "
+           "on that commit did not pass; nothing was merged into `main`. Fix it on the same branch and push again: the "
            "checks run on the new commit, and the old result stays on the old one.", "first_failed_check"),
     Lesson("first_merge", "your first merge",
            "Merging copies the pull request's commits into the target branch, and the pull request closes. The "

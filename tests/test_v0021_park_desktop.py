@@ -18,14 +18,16 @@ SDK_0020 = {"atom", "Badge", "Button", "Codicon", "ConfirmDialog", "DisclosureCa
             "ToggleRow", "useQuery", "useQueryClient", "useValue"}
 # 0.0.22 adds Switch and Input for the shared sidebar-row module's settings block. Desktop 0.23.0, which the README
 # names as the oldest it needs, exports both (apps/desktop/src/sdk/index.ts); Coolifybrücke imports them too.
-SDK_0022 = SDK_0020 | {"Input", "Switch"}
+# 0.0.28 builds its confirms from the Dialog parts, which 0.23.0 exports as well.
+SDK_0022 = SDK_0020 - {"ConfirmDialog"} | {"Input", "Switch", "Dialog", "DialogContent", "DialogDescription",
+                                           "DialogFooter", "DialogHeader", "DialogTitle"}
 
 
 def part(start, end):
     return SOURCE[SOURCE.index(start):SOURCE.index(end, SOURCE.index(start))]
 
 
-def test_no_sdk_import_beyond_switch_and_input_so_any_desktop_0_23_loads_it():
+def test_every_sdk_import_is_one_0_23_0_exports_so_any_desktop_0_23_loads_it():
     block = re.search(r"^import \{(.*?)\} from '@hermes/plugin-sdk'", SOURCE, re.S | re.M).group(1)
     assert {n.strip() for n in block.split(",") if n.strip()} == SDK_0022
     assert "import { Component, useEffect, useRef, useState } from 'react'" in SOURCE  # useRef from react
@@ -55,12 +57,8 @@ def test_every_string_of_section_7_is_there_and_within_the_copy_budget():
     assert "'Nothing waits for you.'" in SOURCE  # the all-parked empty state is the existing EMPTY.waiting
 
 
-def test_every_input_in_the_park_dialog_passes_only_enter_and_it_guards_a_second_confirm():
+def test_the_park_dialog_posts_the_note_once_and_before_it_parks():
     dialog = part("function ParkDialog(", "function BackLine(")
-    assert dialog.count("el('input'") == 2 and dialog.count("onKeyDown: onlyEnter") == 2
-    assert "const onlyEnter = event => {\n  if (event.key !== 'Enter') event.stopPropagation()\n}" in SOURCE
-    assert "dismissOnConfirm: true" in dialog and "if (flight.current) return" in dialog
-    assert "window.setTimeout(() => noteRef.current && noteRef.current.focus(), 0)" in dialog
     assert "canPost && post && !posted.current" in dialog and "posted.current = true" in dialog
     assert dialog.index("rest('/comment'") < dialog.index("await park(row")  # the comment first, then the park
 

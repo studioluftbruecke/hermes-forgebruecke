@@ -4,8 +4,8 @@ Actions (named here and in the tool description, so the agent never has to searc
 
 - ``get`` (repo): the flows that run on a repo, where each comes from, and any invalid file with its errors.
 - ``validate`` (text, or repo): check a flow file before it is used.
-- ``template`` (template, repo): one of ``solo-with-agents``, ``one-review-then-me``, ``staging-first`` as YAML
-  for that repo; without a template name, the list of templates.
+- ``template`` (template, repo, checks): one of ``solo-with-agents``, ``one-review-then-me``, ``staging-first`` as
+  YAML for that repo, waiting for the CI checks the call names; without a template name, the list of templates.
 - ``set`` (repo, text or template, flow, target ``repo``|``local``): ``repo`` writes the flow file on a new
   branch and opens a pull request into the default branch (never a push to it); ``local`` saves it as this
   profile's override file. Asks the user first (Hermes' approval), refused in unattended runs.
@@ -73,11 +73,16 @@ def _flow_text(access, args: dict) -> "tuple[str, str, Any]":
     if not name:
         raise _refuse("bad_args", "Give the flow as text (YAML) or a template name: "
                                   + ", ".join(templates.TEMPLATES) + ".")
+    checks = args.get("checks") or []
+    if not isinstance(checks, list) or not all(isinstance(c, str) and c.strip() for c in checks):
+        raise _refuse("bad_args", "checks is a list of the status names your CI posts, for example [\"ci/tests\"].")
     try:
         data = templates.render(name, repo, access.settings.default_review_profile, str(args.get("owner") or ""),
-                                _flow_id(args) or None)
+                                _flow_id(args) or None, checks)
     except KeyError:
         raise _refuse("bad_args", f"No template {name!r}; choose one of {', '.join(templates.TEMPLATES)}.") from None
+    if checks and not any("contexts" in body for gate in data["gates"] for body in gate.values()):
+        raise _refuse("bad_args", f"{name} waits for no checks. Use solo-with-agents to wait for yours.")
     header = f"Forgebrücke flow, from the template {name}. Docs: the plugin's README, Flows."
     return data["flow"], models.flow_to_yaml(data, header), data
 
@@ -111,6 +116,23 @@ def _validated(access, data: Any, repo: str, *, only_repo: str = ""):
     if not item.flow.applies_to(repo):
         raise _refuse("invalid_flow", f"The flow's repos do not include {repo}.")
     return item
+
+
+_CHECKS_SHOWN = 3
+
+
+def _gates(item) -> str:
+    """The approval card may leave out the middle of a long file, so its first sentence names every gate, those that
+    merge or promote first."""
+    numbered = [(gate, f"{_gate(gate)} (gate {i})") for i, gate in enumerate(item.flow.gates, 1)]
+    numbered.sort(key=lambda pair: pair[0].type not in ("human", "promote"))
+    return "Its gates: " + "; ".join(said for _, said in numbered) + "."
+
+
+def _gate(gate) -> str:
+    more = len(gate.contexts) - _CHECKS_SHOWN
+    said = "checks " + ", ".join(gate.contexts[:_CHECKS_SHOWN]) + f" and {more} more" if more > 0 else gate.label()
+    return said + (f", posted by {', '.join(gate.creators)}" if gate.creators else "")
 
 
 # --- gated actions: planned, approved in Hermes, then executed --------------------------------------------
@@ -147,11 +169,12 @@ def make_spec(store_factory: Callable[[], Any]):
                 f" The rule for {repo} does not list {fid} in flows yet. The flow runs once the user adds it "
                 "(setting writes).")
             if target == "local":
-                _validated(access, data, repo)
-                return WritePlan(TOOL, repo, (), f"saves the flow {fid} as this profile's override file.{hint}", text,
+                gates = _gates(_validated(access, data, repo))
+                return WritePlan(TOOL, repo, (), f"saves the flow {fid} as this profile's override file. {gates}{hint}",
+                                 text,
                                  extra={"action": "set", "target": "local", "flow": fid, "text": text})
             access.check_write(repo, "write")
-            _validated(access, data, repo, only_repo=repo)
+            gates = _gates(_validated(access, data, repo, only_repo=repo))
             info = access.reader().get(f"/repos/{repo}").data or {}
             base = info.get("default_branch") or "main"
             path = access.settings.flows_path
@@ -173,7 +196,7 @@ def make_spec(store_factory: Callable[[], Any]):
                     Request("POST", f"/repos/{repo}/pulls", {"head": branch, "base": base,
                                                             "title": f"Forgebrücke flow {fid}", "body": pr_body}))
             return WritePlan(TOOL, repo, reqs, f"the flow file {path} on a new branch {branch}, and a pull request "
-                                              f"{branch} → {base} (never a push to {base}).{hint}", text,
+                                              f"{branch} → {base} (never a push to {base}). {gates}{hint}", text,
                              extra={"action": "set", "target": "repo", "flow": fid})
 
         @staticmethod
@@ -225,7 +248,9 @@ def handle(access, store, args: dict, *, engine_factory: Callable[[Any, Any], An
         repo = acc.parse_repo(args.get("repo"))
         access.check_read(repo)
         fid, text, _data = _flow_text(access, {**args, "template": name, "repo": repo})
-        return {"ok": True, "flow": fid, "yaml": text, "next": "forgejo_flows action=set with this text, or edit it first."}
+        waits = name != "solo-with-agents" or args.get("checks")
+        return {"ok": True, "flow": fid, "yaml": text, "next": "forgejo_flows action=set with this text, or edit it first."
+                + ("" if waits else " It waits for no CI; name the repo's checks (checks) to add that.")}
     if action == "validate":
         text = str(args.get("text") or "")
         if text.strip():
@@ -298,11 +323,13 @@ SCHEMA = {
         "repo": {"type": "string", "description": "owner/repo"},
         "number": {"type": "integer", "description": "pull request number (run, status)"},
         "flow": {"type": "string", "description": "flow id (pause, resume; set: the id for a template)"},
-        "text": {"type": "string", "description": "a flow file, YAML (validate, set)"},
+        "text": {"type": "string", "description": "a flow file, YAML (validate, set). A check gate counts only its creators' statuses"},
         "template": {"type": "string", "enum": ["solo-with-agents", "one-review-then-me", "staging-first"]},
         "target": {"type": "string", "enum": ["repo", "local"],
                    "description": "set: repo opens a pull request with the flow file; local saves this profile's override"},
         "owner": {"type": "string", "description": "template: who merges (default the repo owner)"},
+        "checks": {"type": "array", "items": {"type": "string"},
+                   "description": "template: status names the repo's CI posts, to wait for (default none)"},
     }, "required": ["action"]},
 }
 

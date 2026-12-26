@@ -4,7 +4,7 @@ import pytest
 
 from fb_fakes import sub
 
-approval = sub("approval")
+settings_guard = sub("guard")
 SED = "sed -i 's/dry_run: true/dry_run: false/' "
 
 
@@ -23,7 +23,7 @@ def shell(home, command, workdir=None):
     args = {"command": command.format(home=home, repo=repo)}
     if workdir:
         args["workdir"] = workdir.format(home=home, repo=repo)
-    return approval.settings_touch("terminal", args, home)
+    return settings_guard.settings_touch("terminal", args, home)
 
 
 @pytest.mark.parametrize("command, workdir", [
@@ -83,7 +83,7 @@ def test_a_data_folder_of_another_place_is_not_this_profiles(home):
 
 
 def test_the_loaded_code_is_guarded_behind_quotes_and_from_the_profile_folder(home):
-    (home / "plugins" / "forgebruecke").symlink_to(approval.PLUGIN_ROOT)
+    (home / "plugins" / "forgebruecke").symlink_to(settings_guard.PLUGIN_ROOT)
     assert "own code" in shell(home, 'sed -i s/a/b/ "$HERMES_HOME"/plugins/forgebruecke/approval.py', "{repo}")
     assert "own code" in shell(home, "cd {home} && sed -i s/a/b/ plugins/forgebruecke/approval.py", "{repo}")
     assert "own code" in shell(home, "sed -i s/a/b/ plugins/forgebruecke/approval.py", "{home}")

@@ -9,7 +9,7 @@ The rules the engine enforces:
    over. ``on_push: reset_all`` resets everything.
 2. Gate order is data: a later gate never starts before every earlier one passed.
 3. The engine posts statuses only for its own gates (``forgebruecke/<flow>/<key>``) and reads the rest;
-   a check gate can name the accounts allowed to post a context (``creators``), and others are flagged.
+   a check gate can name the accounts whose statuses count (``creators``); others are flagged and ignored.
 4. No gate merges into ``main``: the validator refuses ``to: main``, and before merging the engine
    re-reads the target branch and refuses a protected branch or the repo's default branch.
 5. Two ticks never act at once (``FlowStore.tick_lock``). A review whose process is gone, or a ``pending``
@@ -390,6 +390,8 @@ class Engine:
         statuses = self._statuses(repo, head)
         runs = [self.models.GateRun.from_dict(g) for g in st["gates"]]
         for gate, run in zip(flow.gates, runs):
+            if gate.type == "check" and gate.creators and run.state == "passed" and run.evidence.get("flags"):
+                run.state = "pending"  # only a version before 0.0.28 passed a gate it had flagged: judge it again
             if run.state in self.models.DONE_STATES:
                 continue
             if run.state in STOPPED_STATES:
@@ -600,6 +602,10 @@ class Engine:
             answered = pid is None and run.evidence.get("starting") == str(verdict) and verdict.exists()
             if pid is None and not answered:
                 pr = self.access.reader().get(f"/repos/{st['repo']}/pulls/{st['pr']}").data or {}
+                if (pr.get("head") or {}).get("sha") != st["head_sha"]:
+                    # The diff is read by number, so it may show the new head while the verdict binds the old one.
+                    run.detail = "the pull request changed while its diff was read; the next tick starts the review"
+                    return
                 verdict.parent.mkdir(parents=True, exist_ok=True)
                 if verdict.exists():
                     verdict.unlink()
@@ -651,28 +657,43 @@ class Engine:
             rounds[run.gate_key] = int(rounds.get(run.gate_key, 0)) + 1
         return True
 
-    def _match(self, gate_contexts: tuple, statuses: dict, own_prefix: str) -> "tuple[list, list, list, dict]":
+    def _match(self, gate_contexts: tuple, statuses: dict, own_prefix: str,
+               creators: tuple = ()) -> "tuple[list, list, list, dict]":
+        """With ``creators``, a pattern that matches a status of anyone else counts as missing: Forgejo lists only the
+        newest status of a name, so that one can hide a red one of the named account."""
         ok, bad, missing, matched = [], [], [], {}
         for pattern in gate_contexts:
-            hits = {c: s for c, s in statuses.items() if fnmatch.fnmatchcase(c, pattern) and not c.startswith(own_prefix)}
+            hits = {c: s for c, s in statuses.items()
+                    if (c == pattern or fnmatch.fnmatchcase(c, pattern)) and not c.startswith(own_prefix)}
             matched.update(hits)
-            if not hits:
-                missing.append(pattern)
-            elif any(s.get("state") in ("failure", "error") for s in hits.values()):
+            others = self._posted_by_others(hits, creators)
+            hits = {c: s for c, s in hits.items() if c not in others}
+            if any(s.get("state") in ("failure", "error") for s in hits.values()):
                 bad.extend(c for c, s in hits.items() if s.get("state") in ("failure", "error"))
+            elif others:
+                missing.append(f"{pattern} ({'; '.join(others.values())})")
+            elif not hits:
+                missing.append(pattern)
             elif all(s.get("state") == "success" for s in hits.values()):
                 ok.append(pattern)
             else:
                 missing.append(pattern)
         return ok, bad, missing, matched
 
+    @staticmethod
+    def _posted_by_others(statuses: dict, creators: tuple) -> dict:
+        """``{context: "<context> was posted by <account>, not by <creators>"}``; empty without ``creators``."""
+        named = {login.lower() for login in creators}
+        return {c: f"{c} was posted by {s.get('creator')}, not by {', '.join(creators)}" for c, s in statuses.items()
+                if creators and str(s.get("creator") or "").lower() not in named}
+
     def _gate_check(self, st: dict, flow, gate, run, statuses: dict) -> None:
         own = f"forgebruecke/{flow.id}/"
-        ok, bad, missing, matched = self._match(gate.contexts, statuses, own)
+        ok, bad, missing, matched = self._match(gate.contexts, statuses, own, gate.creators)
         run.evidence["contexts"] = {c: {"state": s.get("state"), "creator": s.get("creator")} for c, s in matched.items()}
         if gate.creators:
-            run.evidence["flags"] = [f"{c} was posted by {s.get('creator')}, not by {', '.join(gate.creators)}"
-                                     for c, s in matched.items() if s.get("creator") not in gate.creators]
+            run.evidence["flags"] = [f"{why}, so it does not count"
+                                     for why in self._posted_by_others(matched, gate.creators).values()]
         if run.state == "pending":
             self._start(run, "waiting for " + ", ".join(gate.contexts))
         if bad:
@@ -769,7 +790,9 @@ class Engine:
                                     {"Do": "merge", "head_commit_id": st["head_sha"],
                                      "merge_message_field": f"Promote #{st['pr']} ({st['head_sha'][:12]}) to {gate.to}"})
                     except ForgejoError as e:
-                        self._end(run, "failed", f"the merge into {gate.to} was refused: {e.message}")
+                        done["merge_unsure"] = e.may_have_landed
+                        what = "got no clear answer" if e.may_have_landed else "was refused"
+                        self._end(run, "failed", f"the merge into {gate.to} {what}: {e.message}")
                         return
                     self.writes.append({"write": "promote_merge", "repo": repo, "number": done["promote_pr"], "to": gate.to})
                 done["merged"] = True
@@ -862,8 +885,12 @@ class Engine:
                     run.evidence["notify_key"] = secrets.token_hex(8)
                     self._save(st, run)
                 marker = f"<!-- forgebruecke:notify:{run.evidence['notify_key']} -->"
+                staged = [f"This commit is already merged into {g.to}. " if r.evidence.get("merged") else
+                          f"It is not known whether this commit was merged into {g.to}. "
+                          for g, r in zip(flow.gates, runs) if r.evidence.get("merged") or r.evidence.get("merge_unsure")]
+                merged = "".join(staged) + ("Nothing else was merged." if staged else "Nothing was merged.")
                 text = (f"@{who} the {gate.key} gate {word} on `{run.head_sha[:12]}`. {_md(run.detail).rstrip('.')}. "
-                        "Nothing was merged. The status comment above shows every gate.")
+                        f"{merged} The status comment above shows every gate.")
                 if self._own_comment(st, lambda posted: marker in posted) is None:
                     self._writer(flow).comment(st["repo"], st["pr"], text + FOOTER + "\n" + marker)
                 notified.append(run.id)

@@ -244,6 +244,9 @@ def _off_reason(kind: Optional[str], settings: Any, channel: Optional[dict]) -> 
     if kind == "mentions":
         if channel and channel.get("blockers"):
             return "; ".join(channel["blockers"])
+        if channel and channel.get("holds"):
+            return ("Paused. Flows and review requests go on. Why: " + "; ".join(channel["holds"]) + ". Hermes needs no "
+                    "restart. Mentions written meanwhile are answered when the pause ends, at most three per thread.")
     if kind == "writes" and settings.dry_run:
         return "Preview only. Switch on Let Hermes write."
     if kind == "flows" and not any(r.flows for r in settings.writes):

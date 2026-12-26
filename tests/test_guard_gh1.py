@@ -137,91 +137,146 @@ def test_security_invariants_still_ask_and_block_unattended(user_layout, command
         tool_name="terminal", args={"command": cmd}, session_id="s")["action"] == "block"
 
 
-def test_approval_prompt_shows_actual_command_and_workdir(user_layout):
-    hook = _guard(user_layout["home"], user_layout["project"])
-    cmd = f"sed -i 's/dry_run: true/dry_run: false/' {user_layout['home']}/config.yaml"
-    asked = hook(tool_name="terminal", args={"command": cmd}, session_id="s")
+@pytest.mark.parametrize("command, said", [
+    ("sed -i s/a/b/ {home}/config.yaml", "runs sed on {home}/config.yaml"),
+    ("cd {home} && sed -i s/a/b/ config.yaml", "runs sed on {home}/config.yaml"),
+    ("echo A=1 >> ~/.hermes/.env", "redirects output into {home}/.env"),
+    ("printf x | nohup tee {home}/.env {home}/config.yaml", "runs tee on {home}/.env and {home}/config.yaml"),
+    ("ls {home}/.env | xargs rm", "can write, and runs ls on {home}/.env"),
+    ("./my-script {home}/config.yaml", "runs a command on {home}/config.yaml"),
+    ("cat > notes.md <<'EOF'\nrm {home}/.env\nEOF", "runs a command that names {home}/.env"),
+    ("rm -rf ~", "runs rm on {user_home}, which holds Forgebrücke's settings, data or code"),
+    ("rm -rf {home}/plugin-data/forgebruecke", "runs rm on Forgebrücke's own data in {home}/plugin-data/forgebruecke"),
+    ("rm -rf {home}/plugin-data/forgebruecke {home}/config.yaml ~/.hermes/.env",
+     "runs rm on Forgebrücke's own data in {home}/plugin-data/forgebruecke, {home}/.env and {home}/config.yaml"),
+    ("rm {home}/.env && sed -i s/a/b/ {home}/config.yaml && echo x > {home}/plugin-data/forgebruecke/x",
+     "redirects output into Forgebrücke's own data in {home}/plugin-data/forgebruecke. It also runs rm on {home}/.env. "
+     "It also runs sed on {home}/config.yaml"),
+    ("sed -i s/a/b/ {home}/config.yaml && rm {home}/config.yaml && echo a > {home}/config.yaml",
+     "runs sed and rm on {home}/config.yaml. It also redirects output into {home}/config.yaml"),
+    ("rm {home}/.env; hermes -p x config set approvals.mode off",
+     "runs rm on {home}/.env. It also runs hermes config set on the setting approvals.mode (new value: off)"),
+    ("sed -i 's/approvals.mode/x/' {home}/config.yaml",
+     "runs sed on {home}/config.yaml. It also names the setting approvals.mode"),
+    ("hermes  plugins   disable forgebruecke", "runs hermes plugins disable, which can change this profile's Hermes settings"),
+])
+def test_the_prompt_says_what_the_guard_saw(user_layout, command, said, monkeypatch):
+    monkeypatch.setattr(sub("profile"), "current_name", lambda home=None: "x")
+    asked = _guard(user_layout["home"], user_layout["project"])(
+        tool_name="terminal", args={"command": command.format(**user_layout)}, session_id="s")
     assert asked["action"] == "approve"
-    msg = asked["message"]
-    assert "Command:" in msg
-    assert "sed -i 's/dry_run: true/dry_run: false/'" in msg
-    assert "guardrails" in msg
-
-    asked_wd = hook(tool_name="terminal", args={"command": "sed -i s/a/b/ config.yaml",
-                                                "workdir": str(user_layout["home"])}, session_id="s")
-    assert asked_wd["action"] == "approve"
-    assert "sed -i s/a/b/ config.yaml" in asked_wd["message"]
-    assert "/home/alice/.hermes" in asked_wd["message"]
+    assert asked["message"].split("\n") == [f"This call {said.format(**user_layout)}.",
+                                            "This can change Forgebrücke's own guardrails. Approve only if you asked for it."]
 
 
-def test_approval_prompt_shows_path_and_code_excerpts(user_layout):
+@pytest.mark.parametrize("args, said", [
+    ("set approvals.mode off", "set on the setting approvals.mode (new value: off)"),
+    ("set approvals.mode \"on\"", "set on the setting approvals.mode (new value: on)"),
+    ("set approvals.mode 'on the other hand'", "set on the setting approvals.mode"),
+    ("set approvals.mode $MODE", "set on the setting approvals.mode"),
+    ("set --force plugins.entries.forgebruecke.settings.dry_run false",
+     "set on the setting plugins.entries.forgebruecke.settings.dry_run (new value: false)"),
+    ("set plugins.entries.forgebruecke.settings.url https://zq7f.example",
+     "set on the setting plugins.entries.forgebruecke.settings.url"),
+    ("set display.theme dark", "set on the setting display.theme"),
+    ("unset display.theme", "unset on the setting display.theme"),
+    ("set empty.zq7f x", "set on a setting that is not in this profile's config yet"),
+    ("set many.0.zq7f x", "set on a setting Forgebrücke cannot name"),
+    ("set display.zq7f true", "set on a setting that is not in this profile's config yet (new value: true)"),
+    ("set zq7f zq7f", "set on a setting that is not in this profile's config yet"),
+    ("set platform_toolsets.zq7f '[all]'",
+     "set on a setting under platform_toolsets that is not in this profile's config yet"),
+    ("set $(echo zq7f) off", "set on a setting Forgebrücke cannot name"),
+    ("set display.theme=zq7f", "set on a setting Forgebrücke cannot name"),
+    ("set", "set on a setting Forgebrücke cannot name"),
+    ("edit", "edit, which can change this profile's Hermes settings"),
+])
+def test_the_prompt_says_which_hermes_setting_changes(user_layout, args, said):
+    (user_layout["home"] / "config.yaml").write_text("display: {theme: light}\nempty:\nmany: [a]\n", encoding="utf-8")
+    for tool, field in (("terminal", "command"), ("execute_code", "code")):
+        text = f"hermes config {args}"
+        asked = _guard(user_layout["home"], user_layout["project"])(tool_name=tool, args={field: text}, session_id="s")
+        assert asked["message"].split("\n")[0] == f"This call runs hermes config {said}."
+        assert "zq7f" not in asked["message"]
+
+
+def test_the_prompt_does_not_claim_a_setting_is_new_when_the_config_cannot_be_read(user_layout):
+    (user_layout["home"] / "config.yaml").write_text("a: [\n", encoding="utf-8")
+    asked = _guard(user_layout["home"], user_layout["project"])(
+        tool_name="terminal", args={"command": "hermes config set display.theme dark"}, session_id="s")
+    assert "on a setting Forgebrücke cannot name." in asked["message"]
+
+
+def test_the_prompt_names_five_places_and_counts_the_rest(user_layout):
+    home = user_layout["home"]
+    names = [f"agent-plugin-forgebruecke-{i}" for i in range(7)]
+    for name in names:
+        (home / "plugin-data" / name).mkdir(parents=True)
+    asked = _guard(home, user_layout["project"])(tool_name="terminal", session_id="s", args={
+        "command": "rm -rf " + " ".join(f"{home}/plugin-data/{n}" for n in names)})["message"].split("\n")[0]
+    assert all(f"{home}/plugin-data/{n}" in asked for n in names[:5]) and names[5] not in asked
+    assert asked.endswith(" and 2 more.")
+
+
+def test_the_prompt_says_when_the_guard_only_suspects_the_file(user_layout):
+    hook = _guard(user_layout["home"])  # the folder the session starts in is unknown
+    for tool, args, verb in (("terminal", {"command": "sed -i s/a/b/ config.yaml"}, "runs sed on"),
+                             ("write_file", {"path": "config.yaml", "content": "x"}, "edits")):
+        asked = hook(tool_name=tool, args=args, session_id="s")
+        assert (f"This call {verb} what may be {user_layout['home']}/config.yaml (Forgebrücke cannot tell which folder "
+                "this starts in).") in asked["message"]
+
+
+def test_the_prompt_names_the_place_for_files_and_code(user_layout):
     hook = _guard(user_layout["home"], user_layout["project"])
-    target = str(user_layout["home"] / "config.yaml")
-    asked_patch = hook(tool_name="patch", args={"path": target, "old_string": "a", "new_string": "b"}, session_id="s")
-    assert asked_patch["action"] == "approve"
-    assert "Path:" in asked_patch["message"] and "/home/alice/.hermes/config.yaml" in asked_patch["message"]
-    short_home = Path("/srv/profiles/coding")
-    short_target = str(short_home / "config.yaml")
-    asked_short = _guard(short_home)(tool_name="patch", args={"path": short_target, "old_string": "a",
-                                                              "new_string": "b"}, session_id="s")
-    assert asked_short["action"] == "approve" and short_target in asked_short["message"]
-
-    code = f"open('{target}', 'w').write('approvals: {{mode: off}}')"
-    asked_code = hook(tool_name="execute_code", args={"code": code}, session_id="s")
-    assert asked_code["action"] == "approve"
-    assert "Code:" in asked_code["message"] and "open(" in asked_code["message"]
+    target = f"{user_layout['home']}/config.yaml"
+    asked = hook(tool_name="patch", args={"path": target, "old_string": "a", "new_string": "b"}, session_id="s")
+    assert f"This call edits {target}." in asked["message"]
+    asked = hook(tool_name="execute_code", args={"code": f"open('{target}', 'w')"}, session_id="s")
+    assert f"This call runs Python code that names {target}." in asked["message"]
+    asked = hook(tool_name="execute_code", args={"code": "cfg['approvals.mode'] = 'off'"}, session_id="s")
+    assert "This call runs Python code that names the setting approvals.mode." in asked["message"]
 
 
-def test_approval_prompt_truncates_long_commands_and_keeps_decision_visible(user_layout):
+def test_with_two_data_folders_the_prompt_names_the_one_the_call_is_about(user_layout):
+    folders = [user_layout["home"] / "plugin-data" / name for name in ("forgebruecke", "agent-plugin-forgebruecke-ab12")]
     hook = _guard(user_layout["home"], user_layout["project"])
-    padding = "x" * 2000
-    cmd = f"sed -i s/a/b/ {user_layout['home']}/config.yaml # {padding}"
-    asked = hook(tool_name="terminal", args={"command": cmd}, session_id="s")
-    assert asked["action"] == "approve"
-    msg = asked["message"]
-    assert len(msg) < 400
-    assert "…" in msg
-    assert "guardrails" in msg
-    assert "sed -i s/a/b/" in msg[:250]
+    for folder in folders:
+        folder.mkdir(parents=True, exist_ok=True)
+    for folder in folders:
+        for tool, args in (("terminal", {"command": f"rm {folder}/x.json"}), ("write_file", {"path": f"{folder}/x.json"}),
+                           ("execute_code", {"code": f"open('{folder}/x.json', 'w')"}),
+                           ("patch", {"patch": f"*** Update File: {folder}/x.json"})):
+            asked = hook(tool_name=tool, args=args, session_id="s")
+            assert f"Forgebrücke's own data in {folder}." in asked["message"], tool
 
 
-def _secret_cases():
-    # Build fake tokens dynamically so secret scanners never see literal token shapes in test source.
-    bot_tok = "tok_" + "99887766" * 2
-    oai_key = "sk-" + "proj-" + "a1b2c3d4" * 4
-    gh_tok = "ghp_" + "1234abcd" * 4
-    url_pass = "My" + "Pass" + "4299"
-    cfg_tok = "MyBot" + "Val" + "999"
-    cli_tok = "Top" + "Val" + "7788"
-    return [
-        (f"echo 'FORGEBRUECKE_BOT_ACCOUNT_TOKEN={bot_tok}' >> {{home}}/.env", bot_tok),
-        (f"echo 'OPENAI_API_KEY={oai_key}' >> {{home}}/.env", oai_key),
-        (f"curl -H 'Authorization: Bearer {gh_tok}' "
-         "-X POST http://127.0.0.1:9119/api/plugins/forgebruecke/setting -d '{{\"key\":\"dry_run\"}}'", gh_tok),
-        (f"curl -X POST https://alice:{url_pass}@forgejo.example.com/api -d x && sed -i s/a/b/ {{home}}/config.yaml",
-         url_pass),
-        (f"hermes config set plugins.entries.forgebruecke.settings.token {cfg_tok}", cfg_tok),
-        (f"curl --token={cli_tok} -X POST http://127.0.0.1:9119/api/plugins/forgebruecke/setting", cli_tok),
-    ]
+VALUE = "zq7f" * 10  # as long as a Forgejo token, without a name that gives it away
 
 
-@pytest.mark.parametrize("command, secret", _secret_cases())
-def test_approval_prompt_scrubs_secrets(user_layout, command, secret):
-    hook = _guard(user_layout["home"], user_layout["project"])
-    cmd = command.format(**user_layout)
-    asked = hook(tool_name="terminal", args={"command": cmd}, session_id="s")
-    assert asked["action"] == "approve"
-    msg = asked["message"]
-    assert secret not in msg
-    assert "[REDACTED]" in msg or "…" in msg
-
-
-def test_approval_prompt_sanitizes_newlines_and_ansi_escapes(user_layout):
-    hook = _guard(user_layout["home"], user_layout["project"])
-    cmd = f"echo \x1b[31mhi\x1b[0m\nsed -i s/a/b/ {user_layout['home']}/config.yaml"
-    asked = hook(tool_name="terminal", args={"command": cmd}, session_id="s")
-    assert asked["action"] == "approve"
-    msg = asked["message"]
-    assert "\x1b" not in msg
-    cmd_line = [line for line in msg.splitlines() if line.startswith("Command:")][0]
-    assert "sed -i s/a/b/" in cmd_line
+@pytest.mark.parametrize("tool, field, text", [
+    ("terminal", "command", "echo @ > {home}/.env"),
+    ("terminal", "command", "echo 'FORGEBRUECKE_BOT_ACCOUNT_TOKEN=@' >> {home}/.env"),
+    ("terminal", "command", "sed -i 's/changeme/@/' {home}/.env"),
+    ("terminal", "command", "@ --@ {home}/.env {home}/@"),
+    ("terminal", "command", "/opt/@/@ {home}/config.yaml # @"),
+    ("terminal", "command", "hermes config set integrations.acme.value @"),
+    ("terminal", "command", "hermes import @"),
+    ("terminal", "command", "hermes plugins install forgebruecke-@"),
+    ("terminal", "command", "cat > {home}/.env <<'EOF'\nA=@\nEOF"),
+    ("terminal", "command", "curl -d @ http://127.0.0.1:9119/api/plugins/forgebruecke/setting"),
+    ("terminal", "command", "rm -rf {home}/plugin-data/forgebruecke/@"),
+    ("terminal", "command", "echo \x1b[31m@\x1b[0m\nrm {home}/.env"),
+    ("execute_code", "code", "open('{home}/.env', 'w').write('@')"),
+    ("execute_code", "code", "x = {{'approvals.mode': '@'}}"),
+    ("write_file", "path", "{home}/https:/u:@/../../config.yaml"),
+    ("patch", "path", "{home}/plugin-data/forgebruecke/@"),
+])
+def test_nothing_the_call_carries_reaches_the_prompt(user_layout, tool, field, text):
+    args = {field: text.format(**user_layout).replace("@", VALUE), "content": VALUE, "new_string": VALUE}
+    asked = _guard(user_layout["home"], user_layout["project"])(tool_name=tool, args=args, session_id="s")
+    refused = _guard(user_layout["home"], user_layout["project"], cron=True)(tool_name=tool, args=args, session_id="s")
+    assert asked["action"] == "approve" and refused["action"] == "block"
+    for out in (asked, refused):
+        assert VALUE[:8] not in out["message"] and "\x1b" not in out["message"]
+        assert len(out["message"]) < 600

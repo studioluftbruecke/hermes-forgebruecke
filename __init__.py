@@ -254,7 +254,8 @@ def _channel_state() -> Optional[dict]:
         config = profile.read_config(home)
     except Exception:
         return None
-    return {"blockers": profile.channel_blockers(config, profile.current_name(home)),
+    name = profile.current_name(home)
+    return {"blockers": profile.channel_blockers(config, name), "holds": profile.mention_holds(config, name, home),
             "toolsets": profile.channel_toolsets(config), "approvals_off": _approvals_off(config)}
 
 
@@ -268,7 +269,7 @@ def _approvals_off(config: dict) -> bool:
 
 def register(ctx) -> None:
     for name in ("client", "settings", "state", "access", "approval", "reference", "profile", "tools.doctor",
-                 "tools.read", "tools.write", "channel.poller", "receipts", "models", "flows.state", "flows.engine",
+                 "tools.read", "tools.write", "channel.poller", "channel.lockdown", "receipts", "models", "flows.state", "flows.engine",
                  "flows.runner", "flows.sources", "flows.templates", "flows.loop", "tools.flows", "tools.repos", "desk",
                  "lessons"):
         _mod(name)  # a broken install fails at load, not at the first call
@@ -565,6 +566,7 @@ def _register_writes(ctx, get_setting: SettingGetter, flows_spec: Any = None, re
     ctx.register_hook("pre_tool_call", approval.make_settings_guard(run_context, profile.enabled_here,
                                                                     profile.current_home, _session_cwd_of(ctx)))
     ctx.register_hook("pre_tool_call", approval.make_review_lockdown())
+    ctx.register_hook("pre_tool_call", _mod("channel.lockdown").make_mention_lockdown(run_context))
     for schema in WRITE_SCHEMAS:
         ctx.register_tool(name=schema["name"], toolset=TOOLSET, schema=schema,
                           handler=make_write_handler(schema["name"], get_setting, run_context),

@@ -7,6 +7,7 @@ import pytest
 from fb_fakes import sub
 
 approval = sub("approval")
+settings_guard = sub("guard")
 HOME = pathlib.Path("/srv/no-such-root/profiles/coding")
 ROUTE = "http://127.0.0.1:9119/api/plugins/forgebruecke/setting"
 CURL = f"curl -s -X POST {ROUTE} -H 'Content-Type: application/json' -d '{{\"key\": \"dry_run\", \"value\": false}}'"
@@ -22,7 +23,7 @@ CODE = ("import json, urllib.request\n"
     ("execute_code", {"code": CODE}),
 ])
 def test_a_call_that_names_the_setting_route_asks_first(tool, args):
-    assert "setting" in approval.settings_touch(tool, args, HOME)
+    assert "setting" in settings_guard.settings_touch(tool, args, HOME)
     asked = approval.make_settings_guard(approval.RunContext, lambda: True, lambda: HOME)(tool_name=tool, args=args)
     assert asked["action"] == "approve" and asked["rule_key"].startswith("forgebruecke:settings:")
 
@@ -41,4 +42,4 @@ def test_nobody_there_means_the_setting_route_is_refused():
     "grep -rn /api/plugins/forgebruecke/setting plugins/",
 ])
 def test_the_reading_routes_and_another_plugins_route_pass(command):
-    assert approval.settings_touch("terminal", {"command": command}, HOME) is None
+    assert settings_guard.settings_touch("terminal", {"command": command}, HOME) is None

@@ -2,12 +2,14 @@
 import ast
 import json
 import pathlib
+import re
 
 import pytest
 
 from fb_fakes import BASE, DEMO, HEAD_SHA, FakeForgejo, bot_account, make_token, owner_account, repo, sample_data, sub
 
 approval = sub("approval")
+settings_guard = sub("guard")
 access_mod = sub("access")
 write = sub("tools.write")
 BOT, READ = make_token("bot"), make_token("read")
@@ -62,6 +64,35 @@ def test_allowed_comment_asks_first_then_lands_with_the_bot_token():
     assert (method, path) == ("POST", f"/repos/{DEMO}/issues/3/comments")
     assert body["body"].startswith("Looks right now.") and body["body"].endswith(write.FOOTER)
     # The read token cannot write (no write:issue), so a 201 proves the write went out as the agent account.
+
+
+def test_a_card_that_leaves_text_out_says_how_much_first_and_shows_both_ends():
+    k = Kit()
+    middle = "\n".join(f"line {i}" for i in range(700))
+    body = f"It starts here.\n{middle}\nIt ends here."
+    directive, _ = k.call("forgejo_comment", {"repo": DEMO, "number": 3, "body": body})
+    first, _, shown = directive["message"].partition("\n\n")
+    cut = re.search(r"\n\n\[(\d[\d,]*) characters left out\]\n\n", shown)
+    head, tail = shown[:cut.start()], shown[cut.end():]
+    hidden = int(cut.group(1).replace(",", ""))
+    assert body.startswith(head) and body.endswith(tail) and len(head) + hidden + len(tail) == len(body)
+    assert head.startswith("It starts here.") and tail.endswith("It ends here.") and len(directive["message"]) < 2000
+    assert first.endswith(f"{hidden:,} of the {len(body):,} characters below are left out where marked. To read them all "
+                          "first, deny and ask Hermes for the text.")
+
+
+def test_a_text_that_fits_the_card_is_shown_whole():
+    k = Kit()
+    body = "a" * write.PREVIEW_CHARS
+    message = k.call("forgejo_comment", {"repo": DEMO, "number": 3, "body": body})[0]["message"]
+    assert message.endswith(f"\n\n{body}") and "left out" not in message
+
+
+def test_the_card_of_a_status_shows_the_link_it_posts():
+    k = Kit()
+    message = k.call("forgejo_status", {"repo": DEMO, "sha": HEAD_SHA, "state": "success", "description": "ok",
+                                        "target_url": "https://ci.example.test/1"})[0]["message"]
+    assert message.endswith("ok\nLink: https://ci.example.test/1")
 
 
 def test_a_repo_the_agent_cannot_see_is_refused_by_the_hook_and_nothing_is_written():
@@ -329,16 +360,16 @@ def test_run_context_fails_closed_when_the_one_shot_marker_is_gone(monkeypatch):
 def test_editing_the_plugins_own_code_is_a_guarded_settings_change(tmp_path):
     """Seen in use: an agent chat patched tools/repos.py to widen the tool's schema."""
     approval = sub("approval")
-    root = approval.PLUGIN_ROOT
+    root = settings_guard.PLUGIN_ROOT
     home = tmp_path / "home"
     (home / "plugins").mkdir(parents=True)
     (home / "plugins" / "forgebruecke").symlink_to(root)
-    assert "own code" in approval.settings_touch("patch", {"path": str(root / "tools" / "repos.py")}, home)
-    assert "own code" in approval.settings_touch("write_file", {"path": str(home / "plugins/forgebruecke/approval.py")}, home)
-    assert "own code" in approval.settings_touch("terminal", {"command": f"sed -i s/a/b/ {root}/approval.py"}, home)
-    assert approval.settings_touch("terminal", {"command": f"cat {root}/approval.py"}, home) is None  # a read
-    assert approval.settings_touch("patch", {"path": str(tmp_path / "notes.md")}, home) is None
-    assert "own code" in approval.settings_touch("patch", {"path": "plugins/forgebruecke/approval.py"}, home)  # base unknown
+    assert "own code" in settings_guard.settings_touch("patch", {"path": str(root / "tools" / "repos.py")}, home)
+    assert "own code" in settings_guard.settings_touch("write_file", {"path": str(home / "plugins/forgebruecke/approval.py")}, home)
+    assert "own code" in settings_guard.settings_touch("terminal", {"command": f"sed -i s/a/b/ {root}/approval.py"}, home)
+    assert settings_guard.settings_touch("terminal", {"command": f"cat {root}/approval.py"}, home) is None  # a read
+    assert settings_guard.settings_touch("patch", {"path": str(tmp_path / "notes.md")}, home) is None
+    assert "own code" in settings_guard.settings_touch("patch", {"path": "plugins/forgebruecke/approval.py"}, home)  # base unknown
 
 
 def test_a_checkout_that_is_not_the_loaded_plugin_is_ordinary_code(tmp_path):
@@ -346,12 +377,12 @@ def test_a_checkout_that_is_not_the_loaded_plugin_is_ordinary_code(tmp_path):
     approval = sub("approval")
     home = tmp_path / "home"
     (home / "plugins").mkdir(parents=True)
-    (home / "plugins" / "forgebruecke").symlink_to(approval.PLUGIN_ROOT)
+    (home / "plugins" / "forgebruecke").symlink_to(settings_guard.PLUGIN_ROOT)
     worktree = tmp_path / "hermes-plugins-feature" / "plugins" / "forgebruecke"
     (worktree / "tools").mkdir(parents=True)
-    assert approval.settings_touch("patch", {"path": str(worktree / "approval.py")}, home) is None
-    assert approval.settings_touch("write_file", {"path": str(worktree / "tools" / "repos.py")}, home) is None
-    assert approval.settings_touch("terminal", {"command": f"cd {worktree.parent.parent} && sed -i s/a/b/ "
+    assert settings_guard.settings_touch("patch", {"path": str(worktree / "approval.py")}, home) is None
+    assert settings_guard.settings_touch("write_file", {"path": str(worktree / "tools" / "repos.py")}, home) is None
+    assert settings_guard.settings_touch("terminal", {"command": f"cd {worktree.parent.parent} && sed -i s/a/b/ "
                                                            "plugins/forgebruecke/approval.py"}, home) is None
-    assert "own code" in approval.settings_touch("terminal", {"command": "sed -i s/a/b/ "
+    assert "own code" in settings_guard.settings_touch("terminal", {"command": "sed -i s/a/b/ "
                                                               "$HERMES_HOME/plugins/forgebruecke/approval.py"}, home)

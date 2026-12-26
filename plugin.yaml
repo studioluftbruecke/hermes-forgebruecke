@@ -1,5 +1,5 @@
 name: forgebruecke
-version: "0.0.27"
+version: "0.0.28"
 description: "A bridge between Hermes and your self-hosted Forgejo. Hermes works as its own account, writes follow Hermes' approval setting, and a desk shows the pull requests that wait for you."
 author: "Studio Luftbrücke"
 license: MIT
@@ -78,6 +78,11 @@ config_schema:
     default: true
     label: "Ask me to review every pull request"
     description: "Hermes asks you to review every open pull request where it may write, without an approval card."
+  mention_memory:
+    type: boolean
+    default: false
+    label: "Let mention answers use my memory"
+    description: "Everyone in the repo can then read what Hermes remembers about you; off pauses mentions while there is memory."
   dry_run:
     type: boolean
     default: true
