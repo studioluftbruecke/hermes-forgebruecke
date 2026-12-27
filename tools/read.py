@@ -414,11 +414,12 @@ def _whose(access, client, flags: list) -> dict:
 
 def desk_as_text(desk: dict, *, repo: str = "", page: int = 1, limit: int = DESK_ROWS) -> dict:
     """The desk's build (``desk.build_desk``) as what an answer needs: one page of rows, a pull request each
-    with its state in words, the counts per tab, and what is missing. ``repo`` keeps that repo's rows only."""
+    with its state in words, the counts per tab, and what is missing. ``repo`` keeps that repo's rows only.
+    The user's parking note stays out: Hermes and its model read this, and the page promises "only you see it"."""
     rows = [lean({"tab": r.get("tab"), "section": r.get("section") or "now", "repo": r.get("repo"),
                   "number": r.get("number"), "title": r.get("title"),
                   "state": (r.get("summary") or {}).get("text") or r.get("reason") or r.get("flow"), "url": r.get("url"),
-                  "parked_note": (r.get("parked") or {}).get("note") or None, "back": (r.get("back") or {}).get("text")})
+                  "back": (r.get("back") or {}).get("text")})
             for r in desk.get("rows") or []]
     counts = desk.get("counts")
     if repo:
@@ -461,7 +462,7 @@ def format_desk(out: dict) -> str:
              f"{counts.get('blocked', 0)} blocked"]
     for r in out.get("rows") or []:
         tab = "parked" if r.get("section") == "parked" else r["tab"]
-        extra = "".join(f"  ({x})" for x in (r.get("back"), r.get("parked_note") and "note: " + r["parked_note"]) if x)
+        extra = f"  ({r['back']})" if r.get("back") else ""
         lines.append(f"{tab:<8} {r['repo']}#{r['number']}  {r['title']}  [{r.get('state', '')}]{extra}  "
                      f"{r.get('url', '')}".rstrip())
     lines += [f"note: {note}" for note in out.get("notes") or []]

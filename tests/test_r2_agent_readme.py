@@ -26,8 +26,9 @@ def sentences():
 def test_the_readme_stays_under_1800_words():
     # Grown with the disclosures: the two-place section, the sidebar line, the review worker's limits, the
     # background loops, the Desktop polling, the channel's send rule, what the reviewer profile copies and what
-    # a mention turn can see.
-    assert len(README.split()) < 1800, len(README.split())
+    # a mention turn can see. Alt text is not counted: it stands in for a picture.
+    words = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", README).split()
+    assert len(words) < 1800, len(words)
 
 
 def test_install_and_troubleshooting_are_there_and_at_most_six_lines_each():

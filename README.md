@@ -4,17 +4,23 @@
 [Forgejo](https://forgejo.org). Gitea works where its API matches. Hermes works there as its own
 account on its own feature branches, and the merge into `main` stays yours.
 
-![The Forgejo desk in Hermes Desktop](docs/screenshot-1.png)
+![The Forgebrücke page in Hermes Desktop. Three pull requests wait: one to review, one ready with a green Merge button, and one draft.](docs/screenshot-1.png)
 
-Version 0.0.28. MIT. A Studio Luftbrücke Hermes plugin.
+Version 0.0.29. MIT. A Studio Luftbrücke Hermes plugin.
 
 ## What it does
 
 - **Desk.** The pull requests that wait for you, in Desktop or `hermes forgebruecke desk`.
 - **Parking.** Park a waiting pull request with a note only you see. It comes back on someone's
   comment, new commits, or when marked ready.
+
+  ![Pull request 70 with the badge Back: jonas commented since it was parked 2 days ago. Below it, "Your note: after the staging review".](docs/screenshot-2.png)
+
 - **Chat and writes.** Ask about issues, pull requests, checks and repos, and let Hermes write.
 - **Receipts.** "Pushed", "opened" or "merged" in a reply is checked against Forgejo and marked ✓ or ❌.
+
+  ![Hermes says it opened one pull request and that another was merged. The receipts confirm the first and mark the second: not merged on Forgejo.](docs/screenshot-5.png)
+
 - **Flows and mentions.** Per repo: agent review, checks, optional staging, then you. Hermes
   answers when mentioned.
 - **Repos and lessons.** Access, presets, audit, import, mirrors, templates, Git lessons.
@@ -57,7 +63,7 @@ Both places need the same version:
 
 The Forgebrücke page and `hermes forgebruecke doctor` name the next step.
 
-![Forgebrücke settings](docs/screenshot-4.png)
+![The Forgebrücke settings page with the badge "preview only". Four setup rows are ticked. The switch "Let Hermes write" is off.](docs/screenshot-4.png)
 
 Optional:
 
@@ -83,6 +89,9 @@ Optional:
 - **Forgejo decides where.** Hermes reads and writes only where its account has access.
 - **Writes follow Hermes' approval setting.** With approvals on, each write asks; with approvals
   off, writes go out unasked. Protect `main` so only you push and merge there.
+
+  ![Hermes' approval card. It shows the full text of a comment for pull request 70 in acme/docs, with Reject, Always allow and Run.](docs/screenshot-3.png)
+
 - **Unattended runs do not write** (cron jobs, single-query runs, mention turns), except a flow you
   wrote and review requests to you.
 - **A new commit or a changed flow is checked again.** A push or a higher flow `version` reruns
@@ -164,17 +173,18 @@ Optional:
 - **The desk.** The page calls only this plugin's routes on your Hermes backend. Your write token
   merges (`/merge`, pinned to the shown commit) and reads your merge rights (`/desk`,
   `/repo-pulls`). `/comment` posts your words as you. `/park` and `/unpark` write only
-  `parked.json`. `/setting` saves `you` and the five switches through `hermes config set`. "Create a
-  reviewer profile" asks first. Then `hermes profile create --clone-from` copies
-  `config.yaml`, `SOUL.md` and the `.env` with all its keys. `hermes memory reset` erases the
-  copy's memories and `hermes config unset` removes Forgebrücke's two tokens. To check the copy,
-  Forgebrücke reads `MEMORY.md` and `USER.md` in both profiles and keeps only hashes. `/reload-tokens` reads
-  those two tokens again through Hermes' secret loader; it restarts nothing. "Ask Hermes" only
-  drafts a chat. Any process that can call these routes can do this, so keep Hermes' approvals on.
+  `parked.json`. Hermes sees your note only if it reads that file. `/setting` saves `you` and
+  the five switches through `hermes config set`. "Create a reviewer profile" asks first. Then
+  `hermes profile create --clone-from` copies `config.yaml`, `SOUL.md` and the `.env` with all its
+  keys. `hermes memory reset` erases the copy's memories and `hermes config unset` removes
+  Forgebrücke's two tokens. To check the copy, Forgebrücke reads `MEMORY.md` and `USER.md` in both
+  profiles and keeps only hashes. `/reload-tokens` reads those two tokens again through Hermes'
+  secret loader; it restarts nothing. "Ask Hermes" only drafts a chat. Any process that can call
+  these routes can do this, so keep Hermes' approvals on.
 - **Guard.** A tool call that would edit the profile's settings or secrets, this plugin's files or
   its data folder asks you first. It catches direct routes, not every script.
 - **Git credential helper** (only where you set it up). It prints Hermes' token for your Forgejo
-  address only, and never your write token.
+  address only, never your write token.
 - **Process and state.** The plugin runs inside the Hermes gateway. Under `plugins.isolation: host`
   it loads without the mention channel. State, run records, `receipts.jsonl`, `desk-actions.jsonl`
   and `lessons.json` live in your profile's plugin data folder.

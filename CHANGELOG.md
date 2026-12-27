@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.29
+
+- **Your parking note stays with you.** The Park dialog says "Note (only you see it)", but in 0.0.21 to 0.0.28 Hermes
+  got the note too when it read your desk, and so did its model provider. Now no Forgebrücke tool, command or prompt
+  gives Hermes the note. Hermes still sees that a pull request is parked, and why it came back. The note stays on the
+  Forgebrücke page and in `parked.json` in the plugin's data folder, a file Hermes' file
+  tools and shell can still read. Chats in which Hermes already read a note keep it.
+- `hermes forgebruecke desk`, also with `--json`, no longer prints the note, because Hermes can run that command.
+- New pictures in the README.
+
 ## 0.0.28
 
 - **Security: a mention could read your files.** In 0.0.27 and earlier, someone with write access to a repo could write

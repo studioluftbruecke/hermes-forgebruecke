@@ -1,11 +1,12 @@
 """The desk with parked rows: sections, counts and the sidebar label, Back rows
 first, the prune and when it must not run, the desk as text, and the park routes."""
+import argparse
 import importlib.util
 import json
 
 import pytest
 
-from fb_fakes import BASE, DEMO, HEAD_SHA, ROOT, FakeForgejo, bot_account, make_token, sample_data, sub
+from fb_fakes import BASE, DEMO, HEAD_SHA, ROOT, DictState, FakeForgejo, bot_account, make_token, sample_data, sub
 from fb_fakes_tools_read import kit, plugin
 
 desk, parking, state_mod, rr = sub("desk"), sub("parking"), sub("flows.state"), sub("review_requests")
@@ -172,7 +173,36 @@ def test_the_agent_s_desk_read_never_prunes_but_shows_the_sections(tmp_path):
     out = json.loads(plugin.make_read_handler("forge_list", gs, sec, transport=forge_, data_dir=tmp_path)({"kind": "desk"}))
     assert f"{DEMO}#99" in parking.load(tmp_path)[0]
     assert out["counts"] == {"waiting": 0, "parked": 1, "running": 0, "blocked": 0}
-    assert out["rows"][0]["section"] == "parked" and out["rows"][0]["parked_note"] == "later"
+    assert out["rows"][0]["section"] == "parked"
+
+
+NOTE = "zebra-quartz: ask Lena about the contract"
+
+
+@pytest.mark.parametrize("sha,section,back", [(HEAD_SHA, "parked", None), (OTHER_SHA, "now", "New commits since you parked it")])
+def test_the_note_stays_on_the_page_and_reaches_hermes_by_no_tool_command_or_reference(tmp_path, capsys, sha, section, back):
+    park(tmp_path, 3, note=NOTE, sha=sha)
+    forge_, gs, sec = kit(settings={"you": "acme"})
+    page = desk.api_desk(gs, sec, data_dir=tmp_path, transport=forge_)[1]
+    assert by_id(page)[3]["parked"]["note"] == NOTE
+
+    def tool(name, **args):
+        return plugin.make_read_handler(name, gs, sec, transport=forge_, data_dir=tmp_path)(args)
+
+    answer = tool("forge_list", kind="desk")
+    row = json.loads(answer)["rows"][0]
+    assert row["number"] == 3 and row["section"] == section
+    assert row["back"].startswith(back) if back else "back" not in row
+    seen = [answer, tool("forge_list", kind="desk", repo=DEMO), tool("forge_list", kind="prs", repo=DEMO),
+            tool("forge_list", kind="comments", repo=DEMO, number=3), tool("forge_get", kind="pr", repo=DEMO, number=3),
+            sub("reference").expand(f"{DEMO}#3", gs, sec, transport=forge_)]
+    cli = plugin.make_cli_handler(gs, sec, state=DictState(tmp_path), transport=forge_)
+    for as_json in (False, True):
+        assert cli(argparse.Namespace(forgebruecke_command="desk", json=as_json)) == 0
+        seen.append(capsys.readouterr().out)
+    assert all(f"{DEMO}#3" in text or '"number": 3' in text for text in (seen[0], *seen[-3:]))
+    for text in seen:
+        assert "zebra" not in text and "parked_note" not in text and "(note:" not in text, text
 
 
 def test_an_unreadable_store_is_a_note_and_nothing_is_parked(tmp_path):
@@ -219,9 +249,9 @@ def test_a_parked_and_a_back_row_read_as_text():
             {"tab": "waiting", "section": "now", "repo": DEMO, "number": 4, "title": "B", "url": "v",
              "parked": {"note": ""}, "back": {"text": "It is marked ready now."}}]
     out = text_desk(rows, {"waiting": 1, "parked": 1, "running": 0, "blocked": 0})
-    assert out["rows"][0]["parked_note"] == "after staging" and out["rows"][1]["back"] == "It is marked ready now."
+    assert out["rows"][1]["back"] == "It is marked ready now."
     lines = read_mod.format_desk(out).splitlines()
-    assert lines[1].startswith("parked") and "(note: after staging)" in lines[1]
+    assert lines[1].startswith("parked") and "after staging" not in lines[1]
     assert lines[2].startswith("waiting") and "(It is marked ready now.)" in lines[2]
 
 
