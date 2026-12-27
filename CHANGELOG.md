@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.30
+
+- `hermes forgebruecke doctor` no longer stops with an error when your personal write token is set. It says that
+  the token is set and that Forgebrücke checks it in Hermes Desktop.
+- The README said that only the settings page checks your write token. Hermes Desktop also checks what the token may do
+  when it reads your desk in the background, without a click. It still merges and comments only on your click.
+
 ## 0.0.29
 
 - **Your parking note stays with you.** The Park dialog says "Note (only you see it)", but in 0.0.21 to 0.0.28 Hermes

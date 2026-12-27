@@ -56,7 +56,7 @@ def _default_secret(name: str) -> Optional[str]:
 def doctor_report(get_setting: SettingGetter, get_secret: SecretGetter, *, transport: Any = None,
                   state: Any = None, owner_probe: bool = True) -> dict:
     """``owner_probe`` False leaves the user's personal write token unsent (the agent's tool and the CLI);
-    only the settings page, on the user's click, checks it."""
+    only the page's routes in Hermes Desktop probe it, also on a background read without a click."""
     settings_mod, client_mod, doctor_mod = _mod("settings"), _mod("client"), _mod("tools.doctor")
     settings = settings_mod.load_settings(get_setting)
     creds = settings_mod.load_credentials(get_secret)

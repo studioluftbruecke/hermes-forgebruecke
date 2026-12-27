@@ -25,7 +25,8 @@ Scope detection has no side effects: reads probe a GET; write scopes are probed 
 rejects after its scope check (an empty-body POST answers 422, a write to a thread or commit
 that does not exist answers 404), measured on Forgejo 15.0.11. A missing scope answers 403 naming
 it. Nothing here prints or returns a token. With ``owner_probe`` False (the agent's tool and the CLI) the
-user's personal write token is never sent; the report says it is set and checked on the settings page.
+user's personal write token is never sent; the report says it is set. The page's routes in Hermes Desktop
+probe it, also on a background read without a click.
 """
 from __future__ import annotations
 
@@ -196,7 +197,7 @@ def _next(report: dict, action: str, text: str = "", hint: str = "") -> dict:
     return report
 
 
-OWNER_UNCHECKED = "Set. Forgebrücke checks it only on its settings page, on your click."
+OWNER_UNCHECKED = "Set, not checked here. Forgebrücke checks it in Hermes Desktop."
 OWNER_FEATURES = ("owner_merge", "owner_comment")
 
 
@@ -328,6 +329,9 @@ def format_text(report: dict) -> str:
             continue
         if t.get("error"):
             lines.append(head + f"error: {t['error']['message']}")
+            continue
+        if "scopes" not in t:  # set, but not probed: the note says where it is checked
+            lines.append(head + str(t.get("note") or "set, not checked."))
             continue
         r = t.get("repos") or {}
         lines.append(head + f"{t.get('identity')}{' (site admin)' if t.get('is_admin') else ''}, "

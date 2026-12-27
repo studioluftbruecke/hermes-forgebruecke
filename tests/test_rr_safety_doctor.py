@@ -39,7 +39,7 @@ def test_the_agents_doctor_never_sends_the_personal_token():
     out = json.loads(handler({"detail": True}))
     assert wire.sent(BOT) > 0 and wire.sent(OWNER) == 0
     owner = next(t for t in out["tokens"] if t["role"] == "owner")
-    assert owner["set"] is True and "page" in owner["note"]
+    assert owner["set"] is True and "Desktop" in owner["note"]
 
 
 def test_the_cli_doctor_never_sends_the_personal_token(capsys):
@@ -48,6 +48,16 @@ def test_the_cli_doctor_never_sends_the_personal_token(capsys):
     handler(types.SimpleNamespace(forgebruecke_command="doctor", json=True))
     report = json.loads(capsys.readouterr().out)
     assert wire.sent(OWNER) == 0 and report["tokens"]
+
+
+def test_the_cli_doctor_prints_its_text_with_the_personal_token_set(capsys):
+    wire = forge()
+    handler = plugin.make_cli_handler(getter, ENV.get, transport=wire)
+    handler(types.SimpleNamespace(forgebruecke_command="doctor", json=False))
+    text = capsys.readouterr().out
+    assert "Your write token: Set, not checked here. Forgebrücke checks it in Hermes Desktop." in text and "next:" in text
+    assert "Hermes' token: forgebruecke-bot" in text and "scopes: " in text
+    assert wire.sent(OWNER) == 0 and OWNER not in text and BOT not in text
 
 
 def test_the_doctor_without_hermes_token_does_not_probe_with_the_personal_one():

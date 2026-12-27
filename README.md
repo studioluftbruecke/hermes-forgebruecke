@@ -6,7 +6,7 @@ account on its own feature branches, and the merge into `main` stays yours.
 
 ![The Forgebrücke page in Hermes Desktop. Three pull requests wait: one to review, one ready with a green Merge button, and one draft.](docs/screenshot-1.png)
 
-Version 0.0.29. MIT. A Studio Luftbrücke Hermes plugin.
+Version 0.0.30. MIT. A Studio Luftbrücke Hermes plugin.
 
 ## What it does
 
@@ -136,7 +136,7 @@ Optional:
   page every 2 min. The sidebar count reads every minute, or your interval if longer. A hidden
   Desktop reads nothing. Remote HTTP URLs warn; use HTTPS outside localhost.
 - **Scope detection.** The doctor learns a token's write scopes from requests Forgejo must reject:
-  empty `POST`s and a `PATCH` of a missing notification. Only the settings page checks your write token.
+  empty `POST`s and a `PATCH` of a missing notification. Only Desktop checks your write token, by itself.
 - **Credentials.** Two tokens in your profile's `.env`, written by Hermes' settings. Any agent shell
   on that host can read them. The plugin never reads `FORGEJO_TOKEN` or another tool's token.
 - **Writes, under Hermes' approval setting.**
